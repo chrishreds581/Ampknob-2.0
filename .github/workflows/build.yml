@@ -37,13 +37,13 @@ jobs:
           NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: bash BuildScripts/package-mac.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: "NAM-KNOB-PRO-X-Mac-${{ matrix.os }}", path: "dist/*\ntest-results-mac.txt" }
       - name: Validate plugins
         run: |
           curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip && unzip -q pv.zip
           V=$(echo "build/NamKnobProX_artefacts/Release/VST3/NAM KNOB PRO X.vst3"); ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --validate "$V"
           A=$(echo "build/NamKnobProX_artefacts/Release/AU/NAM KNOB PRO X.component"); mkdir -p ~/Library/Audio/Plug-Ins/Components; cp -R "$A" ~/Library/Audio/Plug-Ins/Components/; killall -9 AudioComponentRegistrar || true; auval -v aufx Nkpx Vfxa
-      - uses: actions/upload-artifact@v4
-        with: { name: "NAM-KNOB-PRO-X-Mac-${{ matrix.os }}", path: "dist/*\ntest-results-mac.txt" }
       - name: Publish download
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash

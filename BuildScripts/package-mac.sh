@@ -9,7 +9,7 @@ for B in "$A/VST3/$N.vst3" "$A/AU/$N.component" "$A/Standalone/$N.app"; do
   if [ -n "${SIGN_APP:-}" ]; then codesign --force --deep --timestamp --options runtime ${E[@]+"${E[@]}"} -s "$SIGN_APP" "$B"; else codesign --force --deep ${E[@]+"${E[@]}"} -s - "$B"; fi
   codesign --verify --deep --strict "$B"
 done
-part() { local R="$W/root-$1"; mkdir -p "$R"; cp -R "$2" "$R/"; pkgbuild --analyze --root "$R" "$W/$1.plist" >/dev/null; /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$W/$1.plist"; pkgbuild --root "$R" --component-plist "$W/$1.plist" --identifier "com.vfxa.namknobprox.$1" --version "$V" --install-location "$3" "$W/parts/$1.pkg"; }
+part() { local R="$W/root-$1"; mkdir -p "$R"; cp -R "$2" "$R/"; pkgbuild --analyze --root "$R" "$W/$1.plist" >/dev/null; /usr/libexec/PlistBuddy -c "Delete :0:BundleIsRelocatable" "$W/$1.plist" 2>/dev/null || true; /usr/libexec/PlistBuddy -c "Add :0:BundleIsRelocatable bool false" "$W/$1.plist"; pkgbuild --root "$R" --component-plist "$W/$1.plist" --identifier "com.vfxa.namknobprox.$1" --version "$V" --install-location "$3" "$W/parts/$1.pkg"; }
 part vst3 "$A/VST3/$N.vst3" /Library/Audio/Plug-Ins/VST3
 part au "$A/AU/$N.component" /Library/Audio/Plug-Ins/Components
 part app "$A/Standalone/$N.app" /Applications

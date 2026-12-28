@@ -497,7 +497,7 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p)
 {
     fontsPtr() = &fonts.get(); setLookAndFeel (&look); juce::LookAndFeel::setDefaultLookAndFeel (&look);
     content = std::make_unique<Content> (p, *this); addAndMakeVisible (*content);
-    if (p.uiScale <= 0) { float h = 1000, w = 1600; if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) { h = (float) d->userArea.getHeight(); w = (float) d->userArea.getWidth(); } p.uiScale = juce::jlimit (.5f, 1.25f, std::min ((h - 70) / (HEAD + RACK), (w - 40) / W)); }
+    if (p.uiScale <= 0) { float h = 1000, w = 1600; if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) { h = (float) d->userBounds.getHeight(); w = (float) d->userBounds.getWidth(); } p.uiScale = juce::jlimit (.5f, 1.25f, std::min ((h - 70) / (HEAD + RACK), (w - 40) / W)); }
     setResizable (true, true); relayout (true); proc.onChange = [this] { content->changed(); }; ready = true; startTimerHz (30);
 }
 Editor::~Editor() { proc.onChange = nullptr; juce::LookAndFeel::setDefaultLookAndFeel (nullptr); setLookAndFeel (nullptr); content.reset(); }
