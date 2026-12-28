@@ -22,5 +22,5 @@ X
 S=(); [ -n "${SIGN_PKG:-}" ] && S=(--sign "$SIGN_PKG")
 productbuild --distribution "$W/dist.xml" --package-path "$W/parts" ${S[@]+"${S[@]}"} "$W/dmg/Install $N.pkg"
 cp Documentation/UserManual.md "$W/dmg/User Manual.txt"; cp Documentation/INSTALL.md "$W/dmg/Read me first.txt"
-hdiutil create -volname "$N" -srcfolder "$W/dmg" -ov -format UDZO dist/NAM-KNOB-PRO-X-Mac.dmg
+for T in 1 2 3 4 5; do hdiutil create -volname "$N" -srcfolder "$W/dmg" -ov -format UDZO dist/NAM-KNOB-PRO-X-Mac.dmg && break; [ "$T" = 5 ] && exit 1; sleep 8; done   # "resource busy" is common on build machines
 if [ -n "${SIGN_APP:-}" ] && [ -n "${NOTARY_USER:-}" ]; then codesign -s "$SIGN_APP" --timestamp dist/NAM-KNOB-PRO-X-Mac.dmg; xcrun notarytool submit dist/NAM-KNOB-PRO-X-Mac.dmg --apple-id "$NOTARY_USER" --password "$NOTARY_PASSWORD" --team-id "$NOTARY_TEAM" --wait; xcrun stapler staple dist/NAM-KNOB-PRO-X-Mac.dmg; fi
