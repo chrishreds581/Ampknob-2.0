@@ -48,7 +48,16 @@ Each IR has level, pan, low cut, high cut, ALIGN (delays it by up to 5 ms) and P
 ## Rack
 Signal order: pedals, captures, gate, tone, cab, master, EQ, chorus, delay, Gravewake, output, limiter. The VX-O2 leveler can sit before the amp, after the cab or at the end.
 
-**Gravewake** engines: Crypt (room), Nave (hall), Slab (plate), Coil (spring), Rise (swell), Bloom, Mist (cloud), Choir (vowels), Halo (shimmer), Tomb Echo (tape heads), Sever (gated to reverse), Stones (reflections). The two green knobs change job with the engine. FREEZE holds the tail so you can play over it. Tails ring out when you switch engines or turn the reverb off.
+## Gravewake
+Twelve engines: Crypt (room), Nave (hall), Slab (plate), Coil (spring), Rise (swell), Bloom, Mist (cloud), Choir (voices), Halo (shimmer), Tomb Echo (tape heads), Sever (gated to reverse), Stones (256 reflection paths per ear). The three green knobs change job and name with the engine.
+
+- **FREEZE** holds what is ringing now. New notes stay dry on top.
+- **INFINITE** never fades, and every new note joins in.
+- Click the reverb's display for its presets: 312 factory sounds, search, style and engine filters, favorites (click the star), your own saves, undo and redo, and A / B.
+- **TAILS** lets the old reverb ring out when you switch it off or change engine. **KILL DRY** outputs reverb only.
+- LOW DECAY and LOW CUT keep the low end clear under high gain. DUCK lowers the reverb while you play.
+
+The factory reverbs are 26 guitar situations worked out for each of the 12 engines. They were checked by measurement, not tuned one by one by ear.
 
 ## Presets
 Your presets are in Documents/NAM KNOB PRO X/Presets and remember captures, IRs, slots, assignments and MIDI. EXPORT WITH FILES packs the captures and IRs in too, so the sound opens on another computer. Factory presets change the effects and tone and keep your captures.

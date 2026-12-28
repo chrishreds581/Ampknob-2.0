@@ -70,6 +70,13 @@ public:
     void resetControls();
     static juce::StringArray factoryPresets();
     void loadFactory (int);
+    // --- Gravewake's own presets
+    struct WakeSnap { juce::String name; std::vector<float> v; };
+    static const std::vector<int>& wakeParams();
+    WakeSnap wakeSnap() const;
+    void applyWake (const WakeSnap&, bool remember = true);
+    void wakeStep (bool back);
+    std::vector<WakeSnap> wakeUndo, wakeRedo; juce::String wakeName;
     int view = 1;                              // 0 head only, 1 rack, 2 pedals
     float uiScale = 0;
     std::function<void()> onChange;

@@ -1,5 +1,6 @@
 #include "Editor.h"
 #include "Widgets.h"
+#include "../Plugin/WakePresets.h"
 
 namespace nk
 {
@@ -195,12 +196,12 @@ struct DelayView : Widget
 /** Shows the shape of the current engine's tail and lights up with the live reverb level. */
 struct WakeView : Widget
 {
-    WakeView (Processor& p) : Widget (p) {} float lv = 0, key = -1;
-    void tick() override { auto& p = proc.params; lv += .25f * (std::min (1.0f, proc.wake.meter.load() * 2.2f) - lv); float k = p (pGwEngine) * 100; for (int i = pGwDecay; i <= pGwFreeze; ++i) k += p (i) * (1 + .13f * (float) i); if (std::abs (k - key) > 1e-3f || lv > .003f || live) { key = k; live = lv > .003f; repaint(); } } bool live = false;
+    WakeView (Processor& p) : Widget (p) { setMouseCursor (juce::MouseCursor::PointingHandCursor); setTooltip ("Click to browse Gravewake presets."); } std::function<void()> onOpen; void mouseUp (const juce::MouseEvent&) override { if (onOpen) onOpen(); } float lv = 0, key = -1;
+    void tick() override { auto& p = proc.params; lv += .25f * (std::min (1.0f, proc.wake.meter.load() * 2.2f) - lv); float k = p (pGwEngine) * 100; for (int i = pGwDecay; i <= pGwInf; ++i) k += p (i) * (1 + .13f * (float) i); if (std::abs (k - key) > 1e-3f || lv > .003f || live) { key = k; live = lv > .003f; repaint(); } } bool live = false;
     void paint (Graphics& g) override
     {
-        auto b = getLocalBounds().toFloat().reduced (1); screen (g, b); auto& p = proc.params; const int e = (int) p (pGwEngine); const auto& in = gwEngines()[(size_t) e]; auto r = b.reduced (10, 7); auto top = r.removeFromTop (24); const float T = p (pGwDecay); const bool fz = p.on (pGwFreeze);
-        text (g, in.name, top, fBold (19, .06f), col::violet.brighter (.3f), juce::Justification::centredLeft); text (g, fz ? "HOLD" : juce::String (T, T < 10 ? 2 : 1) + " s", top, fMono (15), fz ? col::aqua : col::violet, juce::Justification::centredRight); auto sub = r.removeFromTop (12); text (g, juce::String (in.kind).toUpperCase(), sub, fSemi (9.5f, .1f), col::pale.withAlpha (.6f), juce::Justification::centredLeft); text (g, "PRE " + juce::String (juce::roundToInt (p (pGwPre))) + " ms", sub, fMono (8), col::pale.withAlpha (.6f), juce::Justification::centredRight);
+        auto b = getLocalBounds().toFloat().reduced (1); screen (g, b); auto& p = proc.params; const int e = (int) p (pGwEngine); const auto& in = gwEngines()[(size_t) e]; auto r = b.reduced (10, 7); auto top = r.removeFromTop (24); const float T = p (pGwDecay); const bool fz = p.on (pGwFreeze) || p.on (pGwInf);
+        text (g, in.name, top, fBold (19, .06f), col::violet.brighter (.3f), juce::Justification::centredLeft); text (g, p.on (pGwFreeze) ? "FREEZE" : fz ? "INFINITE" : juce::String (T, T < 10 ? 2 : 1) + " s", top, fMono (15), fz ? col::aqua : col::violet, juce::Justification::centredRight); auto sub = r.removeFromTop (12); text (g, proc.wakeName.isEmpty() ? juce::String (in.kind).toUpperCase() + "  -  CLICK FOR PRESETS" : proc.wakeName.toUpperCase(), sub.withTrimmedRight (60), fSemi (9.5f, .1f), col::pale.withAlpha (.6f), juce::Justification::centredLeft); text (g, "PRE " + juce::String (juce::roundToInt (p (pGwPre))) + " ms", sub, fMono (8), col::pale.withAlpha (.6f), juce::Justification::centredRight);
         juce::Random q (e * 77 + 5); const float x0 = r.getX() + p (pGwPre) / 500 * 26, wd = r.getRight() - x0, base = r.getBottom(), tl = std::log2 (1 + T) / 5;
         for (int i = 0; i < 74; ++i)
         {
@@ -319,6 +320,34 @@ struct PresetPanel : Panel, juce::ListBoxModel
     juce::ListBox list; Button save, exp, imp, dir; juce::Array<juce::File> files; juce::StringArray fac; juce::String msg; std::unique_ptr<juce::FileChooser> ch;
 };
 
+/** Gravewake's preset browser: 312 factory sounds plus the player's own. */
+struct WakePanel : Panel, juce::ListBoxModel
+{
+    struct Row { juce::String name, cat; int engine; Processor::WakeSnap snap; juce::File file; };
+    WakePanel (Processor& p) : Panel (p, "Gravewake presets"), save (p, "SAVE...", Button::plate), undo (p, "UNDO", Button::plate), redo (p, "REDO", Button::plate), ab (p, "A / B", Button::plate), fav (p, "FAVORITES", Button::lamp, -1, col::violet), tails (p, "TAILS", Button::lamp, pGwTails, col::violet), kill (p, "KILL DRY", Button::lamp, pGwKill, col::violet)
+    {
+        list.setModel (this); list.setRowHeight (24); addAndMakeVisible (list); for (auto* b : { &save, &undo, &redo, &ab, &fav, &tails, &kill }) addAndMakeVisible (b); addAndMakeVisible (search); search.setFont (fSemi (13)); search.setTextToShowWhenEmpty ("Search", col::pale.withAlpha (.4f)); search.onTextChange = [this] { filter(); };
+        addAndMakeVisible (cat); addAndMakeVisible (eng); cat.addItem ("Every style", 1); juce::StringArray cs; for (auto& f : wakeFactory()) cs.addIfNotAlreadyThere (f.category); cs.add ("Yours"); for (int i = 0; i < cs.size(); ++i) cat.addItem (cs[i], i + 2); eng.addItem ("Every engine", 1); for (int i = 0; i < 12; ++i) eng.addItem (juce::String (gwEngines()[(size_t) i].name) + "  " + gwEngines()[(size_t) i].kind, i + 2); cat.setSelectedId (1, juce::dontSendNotification); eng.setSelectedId (1, juce::dontSendNotification); cat.onChange = eng.onChange = [this] { filter(); };
+        fav.get = [this] { return favOnly; }; fav.onClick = [this] { favOnly = ! favOnly; filter(); }; undo.onClick = [this] { proc.wakeStep (true); list.repaint(); }; redo.onClick = [this] { proc.wakeStep (false); list.repaint(); };
+        ab.label = [this] { return juce::String (onB ? "NOW: B" : "NOW: A"); }; ab.setTooltip ("Two scratch settings. Switch to hear one against the other."); ab.onClick = [this] { auto cur = proc.wakeSnap(); auto& other = onB ? a : b; (onB ? b : a) = cur; if (! other.v.empty()) proc.applyWake (other); onB = ! onB; ab.repaint(); list.repaint(); };
+        save.onClick = [this] { ch = std::make_unique<juce::FileChooser> ("Save this reverb", Processor::library ("Gravewake").getChildFile ((proc.wakeName.isEmpty() ? juce::String ("My reverb") : proc.wakeName.replaceCharacter (':', ' ')) + ".gwake"), "*.gwake"); ch->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [w = juce::Component::SafePointer<WakePanel> (this)] (const juce::FileChooser& c) { if (! w || c.getResult() == juce::File()) return; const auto f = c.getResult().withFileExtension ("gwake"); write (w->proc, f); w->proc.wakeName = f.getFileNameWithoutExtension(); w->refresh(); }); };
+    }
+    static bool write (Processor& p, const juce::File& f) { juce::XmlElement x ("GRAVEWAKE"); const auto s = p.wakeSnap(); for (size_t i = 0; i < s.v.size(); ++i) x.setAttribute (ParamBank::ids()[Processor::wakeParams()[i]], (double) s.v[i]); return x.writeTo (f); }
+    static bool read (Processor& p, const juce::File& f, Processor::WakeSnap& s) { auto x = juce::parseXML (f); if (! x || ! x->hasTagName ("GRAVEWAKE")) return false; s = {}; s.name = f.getFileNameWithoutExtension(); for (int i : Processor::wakeParams()) s.v.push_back ((float) x->getDoubleAttribute (ParamBank::ids()[i], p.params.par[(size_t) i]->convertFrom0to1 (p.params.par[(size_t) i]->getDefaultValue()))); return true; }
+    static juce::File favFile() { return Processor::library ("Gravewake").getChildFile ("favorites.txt"); }
+    void refresh() override { favs = juce::StringArray::fromLines (favFile().loadFileAsString()); favs.removeEmptyStrings(); all.clear(); for (auto& f : Processor::library ("Gravewake").findChildFiles (juce::File::findFiles, true, "*.gwake")) { Row q { f.getFileNameWithoutExtension(), "Yours", 0, {}, f }; if (read (proc, f, q.snap)) { q.engine = juce::roundToInt (q.snap.v[0]); all.push_back (q); } } for (auto& f : wakeFactory()) all.push_back ({ f.name, f.category, f.engine, f.snap, {} }); filter(); }
+    void filter() { shown.clear(); const auto t = search.getText().trim(); const int e = eng.getSelectedId() - 2; const auto c = cat.getSelectedId() > 1 ? cat.getText() : juce::String(); for (size_t i = 0; i < all.size(); ++i) { auto& q = all[i]; if ((e < 0 || q.engine == e) && (c.isEmpty() || q.cat == c) && (t.isEmpty() || q.name.containsIgnoreCase (t) || q.cat.containsIgnoreCase (t)) && (! favOnly || favs.contains (q.name))) shown.push_back (i); } list.updateContent(); list.repaint(); repaint(); }
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int r, Graphics& g, int w, int h, bool) override { if (r >= (int) shown.size()) return; auto& q = all[shown[(size_t) r]]; const bool cur = q.name == proc.wakeName, f = favs.contains (q.name); if (cur) { g.setColour (col::violet.withAlpha (.2f)); g.fillRect (0, 0, w, h); } juce::Path st; st.addStar ({ 15, (float) h / 2 }, 5, 3, 6.5f); g.setColour (f ? col::amber : col::pale.withAlpha (.25f)); if (f) g.fillPath (st); else g.strokePath (st, juce::PathStrokeType (1)); text (g, q.name, { 30, 0, (float) w - 170, (float) h }, fSemi (13.5f), cur ? col::violet.brighter (.3f) : col::pale, juce::Justification::centredLeft); text (g, q.cat, { (float) w - 150, 0, 138, (float) h }, fMed (11.5f), col::pale.withAlpha (.5f), juce::Justification::centredRight); }
+    void listBoxItemClicked (int r, const juce::MouseEvent& e) override { if (r >= (int) shown.size()) return; auto& q = all[shown[(size_t) r]]; if (e.x < 28) { if (favs.contains (q.name)) favs.removeString (q.name); else favs.add (q.name); favFile().replaceWithText (favs.joinIntoString ("\n")); filter(); return; } go (r); }
+    void selectedRowsChanged (int) override {} void returnKeyPressed (int r) override { go (r); }
+    void go (int r) { if (r < 0 || r >= (int) shown.size()) return; auto& p = *proc.params.par[pGwOn]; if (p.getValue() < .5f) p.setValueNotifyingHost (1); proc.applyWake (all[shown[(size_t) r]].snap); list.repaint(); }
+    void resized() override { Panel::resized(); search.setBounds (20, 50, 190, 26); cat.setBounds (218, 50, 160, 26); eng.setBounds (386, 50, 170, 26); fav.setBounds (564, 50, 100, 26); list.setBounds (20, 86, getWidth() - 40, getHeight() - 134); int x = 20; for (auto [b, w] : { std::pair<Button*, int> { &save, 74 }, { &undo, 64 }, { &redo, 64 }, { &ab, 84 }, { &tails, 80 }, { &kill, 96 } }) { b->setBounds (x, getHeight() - 38, w, 26); x += w + 8; } }
+    void paint (Graphics& g) override { Panel::paint (g); text (g, juce::String ((int) shown.size()) + " sounds", { (float) getWidth() - 150, (float) getHeight() - 36, 130, 22 }, fMed (12), col::pale.withAlpha (.6f), juce::Justification::centredRight); }
+    void tick() override { undo.setEnabled (! proc.wakeUndo.empty()); redo.setEnabled (! proc.wakeRedo.empty()); for (auto* q : { &fav, &tails, &kill }) q->tick(); }
+    juce::ListBox list; juce::TextEditor search; juce::ComboBox cat, eng; Button save, undo, redo, ab, fav, tails, kill; std::vector<Row> all; std::vector<size_t> shown; juce::StringArray favs; bool favOnly = false, onB = false; Processor::WakeSnap a, b; std::unique_ptr<juce::FileChooser> ch;
+};
+
 struct SetupPanel : Panel
 {
     SetupPanel (Processor& p) : Panel (p, "Setup"), iface (p, pInterface, "INTERFACE", Knob::silver), ch (p, pInChannel), q (p, pQuality), e (p, pMulti), os (p, pOS), lib (p, "OPEN CAPTURE FOLDER", Button::plate) { iface.onDark = true; for (auto* w : std::initializer_list<Widget*> { &iface, &ch, &q, &e, &os, &lib }) addAndMakeVisible (w); lib.onClick = [] { Processor::library ("Captures").revealToUser(); }; }
@@ -385,7 +414,7 @@ struct Stomp : Button
 class Content : public juce::Component, public juce::DragAndDropContainer
 {
 public:
-    Content (Processor& p, Editor& e) : proc (p), ed (e), back (p), slotP (p), assignP (p), presetP (p), setupP (p)
+    Content (Processor& p, Editor& e) : proc (p), ed (e), back (p), slotP (p), assignP (p), presetP (p), setupP (p), wakeP (p)
     {
         addAndMakeVisible (back);
         auto* tn = add (new TunerView (p), { 262, 22, 268, 48 }); juce::ignoreUnused (tn);
@@ -417,8 +446,8 @@ public:
         btn ("SORT BY GAIN", Button::plate, { 790, 446, 98, 20 })->onClick = [this] { proc.sortByGain(); }; auto vb = [&] (const char* t, int v, int x) { auto* q = btn (t, Button::lamp, { x, 446, 78, 20 }, col::aqua); q->get = [this, v] { return proc.view == v; }; q->onClick = [this, v] { proc.view = proc.view == v ? 0 : v; ed.relayout (true); }; }; vb ("PEDALS", 2, 1052); vb ("RACK", 1, 1136);
         for (int s = 0; s < kNumSlots; ++s) { slots[s] = add (new SlotView (p, s), { 28 + s * 119, 470, 114, 152 }); slots[s]->onEdit = [this] (int q) { openSlot (q); }; }
         buildRack(); buildPedals();
-        for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP }) addChildComponent (q);
-        slotP.setBounds (252, 112, 690, 330); assignP.setBounds (180, 60, 884, 562); presetP.setBounds (330, 80, 620, 480); setupP.setBounds (330, 80, 580, 460);
+        for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP, &wakeP }) addChildComponent (q);
+        slotP.setBounds (252, 112, 690, 330); assignP.setBounds (180, 60, 884, 562); presetP.setBounds (330, 80, 620, 480); setupP.setBounds (330, 80, 580, 460); wakeP.setBounds (278, 60, 684, 560);
     }
     void buildRack()
     {
@@ -429,9 +458,10 @@ public:
         for (int f = 0; f < 2; ++f) { const int N = f ? 31 : 10; const float w = 704.0f / (float) N; for (int i = 0; i < N; ++i) { const double hz = GraphicEq::freq (f, i); auto* q = add (new Fader (proc, (f ? pEq31 : pEq10) + i, hz >= 1000 ? juce::String (hz / 1000, hz >= 9999 || std::abs (hz / 1000 - std::round (hz / 1000)) < .04 ? 0 : 1) + "k" : juce::String (juce::roundToInt (hz))), juce::Rectangle<int> (250 + (int) (w * (float) i), y + 4, (int) w, 110)); q->onMove = [this] { curve->repaint(); }; faders[f].add (q); } } y += kEq;
         c = col::aqua; lamp ("ON", pDlOn, { 58, y + 84, 60, 22 }, c); add (new DelayView (proc), { 246, y + 8, 200, 56 }); const char* dm[] = { "DIGITAL", "TAPE", "ANALOG", "MOD", "REVERSE", "DUAL" }; for (int i = 0; i < 6; ++i) radio (dm[i], pDlMode, i, { 246 + (i % 3) * 67, y + 68 + (i / 3) * 21, 64, 20 }, c);
         const std::pair<int, const char*> dk[] = { { pDlTime, "TIME" }, { pDlNote, "NOTE" }, { pDlFb, "FEEDBACK" }, { pDlDiff, "DIFFUSION" }, { pDlMix, "MIX" }, { pDlLow, "LOW CUT" }, { pDlHigh, "HIGH CUT" }, { pDlMod, "MOD" }, { pDlRate, "RATE" }, { pDlDuck, "DUCK" } }; for (int i = 0; i < 10; ++i) kn (dk[i].first, dk[i].second, { 478 + (i % 5) * 104, y + 5 + (i / 5) * 55, 80, 55 }, c); lamp ("SYNC", pDlSync, { 1052, y + 24, 112, 24 }, c); lamp ("PING-PONG", pDlPing, { 1052, y + 68, 112, 24 }, c); y += kDly;
-        c = col::violet; lamp ("ON", pGwOn, { 58, y + 66, 60, 22 }, c); lamp ("FREEZE", pGwFreeze, { 124, y + 66, 78, 22 }, c); add (new WakeView (proc), { 218, y + 8, 260, 82 }); for (int i = 0; i < 12; ++i) radio (gwEngines()[(size_t) i].name, pGwEngine, i, { 58 + (i % 6) * 70, y + 96 + (i / 6) * 25, 68, 23 }, c);
-        const std::pair<int, const char*> gk[] = { { pGwDecay, "DECAY" }, { pGwPre, "PRE-DELAY" }, { pGwSize, "SIZE" }, { pGwDiff, "DIFFUSION" }, { pGwMod, "MOD" }, { pGwA, "A" }, { pGwB, "B" }, { pGwMix, "MIX" }, { pGwLow, "LOW DECAY" }, { pGwHigh, "HIGH DECAY" }, { pGwLc, "LOW CUT" }, { pGwHc, "HIGH CUT" }, { pGwWidth, "WIDTH" }, { pGwDuck, "DUCK" } };
-        for (int i = 0; i < 14; ++i) { const bool two = i > 7; auto* q = kn (gk[i].first, gk[i].second, { 494 + (two ? (i - 8) * 88 + 40 : i * 86), y + (two ? 88 : 6), 80, two ? 66 : 76 }, i == 5 || i == 6 ? col::aqua : c); if (i == 5) gwA = q; if (i == 6) gwB = q; }
+        c = col::violet; lamp ("ON", pGwOn, { 58, y + 66, 46, 22 }, c); add (new Button (proc, "FREEZE", Button::tiny, pGwFreeze, col::aqua), { 107, y + 66, 48, 22 })->setTooltip ("Holds what is ringing now. New notes stay dry on top."); add (new Button (proc, "INFINITE", Button::tiny, pGwInf, col::aqua), { 158, y + 66, 54, 22 })->setTooltip ("Never fades, and every new note joins in.");
+        auto* wv = add (new WakeView (proc), { 218, y + 8, 260, 82 }); wv->onOpen = [this] { open (wakeP); wakeP.refresh(); }; for (int i = 0; i < 12; ++i) radio (gwEngines()[(size_t) i].name, pGwEngine, i, { 58 + (i % 6) * 70, y + 96 + (i / 6) * 25, 68, 23 }, c);
+        const std::pair<int, const char*> gk[] = { { pGwDecay, "DECAY" }, { pGwPre, "PRE-DELAY" }, { pGwSize, "SIZE" }, { pGwDiff, "DIFFUSION" }, { pGwMod, "MOD" }, { pGwRate, "RATE" }, { pGwA, "A" }, { pGwB, "B" }, { pGwC, "C" }, { pGwTone, "TONE" }, { pGwLow, "LOW DECAY" }, { pGwHigh, "HIGH DECAY" }, { pGwLc, "LOW CUT" }, { pGwHc, "HIGH CUT" }, { pGwDrive, "DRIVE" }, { pGwWidth, "WIDTH" }, { pGwDuck, "DUCK" }, { pGwMix, "MIX" } };
+        for (int i = 0; i < 18; ++i) { auto* q = kn (gk[i].first, gk[i].second, { 490 + (i % 9) * 76, y + 8 + (i / 9) * 78, 76, 72 }, i >= 6 && i <= 8 ? col::aqua : c); if (i == 6) gwA = q; if (i == 7) gwB = q; if (i == 8) gwC = q; if (i == 9) q->bipolar = true; }
         dest = nullptr;
     }
     void buildPedals()
@@ -445,21 +475,21 @@ public:
     Button* btn (const char* t, Button::Look l, juce::Rectangle<int> r, Colour c = col::amber) { return add (new Button (proc, t, l, -1, c), r); }
     void lamp (const char* t, int id, juce::Rectangle<int> r, Colour c) { add (new Button (proc, t, Button::lamp, id, c), r); }
     void radio (const char* t, int id, int v, juce::Rectangle<int> r, Colour c) { add (new Radio (proc, t, id, v, c), r); }
-    void open (Panel& p) { for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP }) q->setVisible (q == &p); p.toFront (true); }
+    void open (Panel& p) { for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP, &wakeP }) q->setVisible (q == &p); p.toFront (true); }
     void openSlot (int s) { open (slotP); slotP.show (s); }
     float designHeight() const { return HEAD + (proc.view == 0 ? 0.0f : RACK) + (proc.view == 0 ? 0.0f : 0.0f); }
     void layout() { setSize ((int) W, (int) designHeight()); back.setBounds (getLocalBounds()); for (auto* w : rack) w->setVisible (proc.view == 1); for (auto* w : ped) w->setVisible (proc.view == 2); bands = -1; back.repaint(); }
     void tick()
     {
-        if (proc.view == 1) { const int f = proc.params.on (pEqFine); if (f != bands) { bands = f; for (int k = 0; k < 2; ++k) for (auto* w : faders[k]) w->setVisible (k == f); curve->repaint(); } const int e = (int) proc.params (pGwEngine); if (e != eng) { eng = e; gwA->label = gwEngines()[(size_t) e].a; gwB->label = gwEngines()[(size_t) e].b; gwA->repaint(); gwB->repaint(); } }
+        if (proc.view == 1) { const int f = proc.params.on (pEqFine); if (f != bands) { bands = f; for (int k = 0; k < 2; ++k) for (auto* w : faders[k]) w->setVisible (k == f); curve->repaint(); } const int e = (int) proc.params (pGwEngine); if (e != eng) { eng = e; gwA->label = gwEngines()[(size_t) e].a; gwB->label = gwEngines()[(size_t) e].b; gwC->label = gwEngines()[(size_t) e].c; for (auto* q : { gwA, gwB, gwC }) q->repaint(); } }
         juce::uint32 sig = 0; for (int i = 0; i < kNumSlots; ++i) sig = sig * 131 + (juce::uint32) juce::roundToInt (proc.amp.share (i) * 60) + (proc.amp.isLoaded (i) ? 7u : 0u); if (sig != shareSig) { shareSig = sig; big->repaint(); }
-        for (auto* w : all) if (w->isVisible()) w->tick(); for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP }) if (q->isVisible()) q->tick();
+        for (auto* w : all) if (w->isVisible()) w->tick(); for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP, &wakeP }) if (q->isVisible()) q->tick();
     }
     void changed() { for (auto* s : slots) s->repaint(); for (auto* i : irs) i->repaint(); presetB->repaint(); if (slotP.isVisible()) slotP.refresh(); if (assignP.isVisible()) assignP.repaint(); big->repaint(); }
     bool keyPressed (const juce::KeyPress&) override { return false; }
 
-    Processor& proc; Editor& ed; Backdrop back; juce::OwnedArray<Widget> all; std::vector<juce::Component*> rack, ped, *dest = nullptr; SlotView* slots[kNumSlots] {}; IrDrop* irs[2] {}; Knob *big = nullptr, *gwA = nullptr, *gwB = nullptr; Button* presetB = nullptr; EqCurve* curve = nullptr; juce::Array<Fader*> faders[2]; juce::Point<int> btnLabel; int bands = -1, eng = -1; juce::uint32 shareSig = 0;
-    SlotPanel slotP; AssignPanel assignP; PresetPanel presetP; SetupPanel setupP;
+    Processor& proc; Editor& ed; Backdrop back; juce::OwnedArray<Widget> all; std::vector<juce::Component*> rack, ped, *dest = nullptr; SlotView* slots[kNumSlots] {}; IrDrop* irs[2] {}; Knob *big = nullptr, *gwA = nullptr, *gwB = nullptr, *gwC = nullptr; Button* presetB = nullptr; EqCurve* curve = nullptr; juce::Array<Fader*> faders[2]; juce::Point<int> btnLabel; int bands = -1, eng = -1; juce::uint32 shareSig = 0;
+    SlotPanel slotP; AssignPanel assignP; PresetPanel presetP; SetupPanel setupP; WakePanel wakeP;
 };
 
 //==============================================================================
@@ -479,5 +509,5 @@ void Editor::relayout (bool sz)
 void Editor::resized() { if (content == nullptr) return; const float s = (float) getWidth() / W; if (ready) proc.uiScale = s; content->setTransform (juce::AffineTransform::scale (s)); }
 void Editor::timerCallback() { content->tick(); }
 void Editor::refreshNow() { content->tick(); }
-void Editor::openPanel (int w, int slot) { if (w == 0) content->openSlot (slot); if (w == 1) content->open (content->assignP); if (w == 2) { content->open (content->presetP); content->presetP.refresh(); } if (w == 3) content->open (content->setupP); }
+void Editor::openPanel (int w, int slot) { if (w == 0) content->openSlot (slot); if (w == 1) content->open (content->assignP); if (w == 2) { content->open (content->presetP); content->presetP.refresh(); } if (w == 3) content->open (content->setupP); if (w == 4) { content->open (content->wakeP); content->wakeP.refresh(); } }
 } // namespace nk

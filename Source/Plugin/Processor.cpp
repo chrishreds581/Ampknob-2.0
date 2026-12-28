@@ -186,8 +186,8 @@ void Processor::chunk (const float* in, float* L, float* R, int n)
     dp.fb = p (pDlFb); dp.diff = p (pDlDiff); dp.mix = p (pDlMix); dp.lc = p (pDlLow); dp.hc = p (pDlHigh); dp.modDepth = p (pDlMod); dp.rate = p (pDlRate); dp.duck = p (pDlDuck); dp.ping = p.on (pDlPing);
     delay.process (L, R, n, dp);
     GwParams g; g.engine = (int) p (pGwEngine); g.decay = p (pGwDecay); g.pre = p (pGwPre); g.size = p (pGwSize); g.diff = p (pGwDiff); g.mod = p (pGwMod); g.low = p (pGwLow); g.high = p (pGwHigh);
-    g.lc = p (pGwLc); g.hc = p (pGwHc); g.width = p (pGwWidth); g.a = p (pGwA); g.b = p (pGwB); g.freeze = p.on (pGwFreeze);
-    wake.process (L, R, n, p.on (pGwOn), g, p (pGwMix), p (pGwDuck));
+    g.lc = p (pGwLc); g.hc = p (pGwHc); g.width = p (pGwWidth); g.a = p (pGwA); g.b = p (pGwB); g.c = p (pGwC); g.tone = p (pGwTone); g.rate = p (pGwRate); g.drive = p (pGwDrive); g.freeze = p.on (pGwFreeze); g.infinite = p.on (pGwInf);
+    wake.process (L, R, n, p.on (pGwOn), g, p (pGwMix), p (pGwDuck), p.on (pGwTails), p.on (pGwKill));
     if (lv && lvPos == 2) level (L, R);
 
     // --- output
@@ -240,7 +240,7 @@ std::vector<std::pair<int, juce::String>> Processor::destinations() const
         add (slotParam (s, sLevel)); add (slotParam (s, sMix));
         for (int c = 0; c < std::min (kMaxCtl, (int) info.controls.size()); ++c) add (slotParam (s, sCtl0 + c), "Slot " + juce::String (s + 1) + " Model: " + info.controls[(size_t) c].name);
     }
-    for (int i : { (int) pDlFb, (int) pDlMix, (int) pDlTime, (int) pGwMix, (int) pGwDecay, (int) pGwA, (int) pGwB, (int) pOdDrive, (int) pTiBoost, (int) pTiFreq, (int) pLvRed, (int) pChMix }) add (i);
+    for (int i : { (int) pDlFb, (int) pDlMix, (int) pDlTime, (int) pGwMix, (int) pGwDecay, (int) pGwA, (int) pGwB, (int) pGwC, (int) pGwTone, (int) pGwFreeze, (int) pGwInf, (int) pOdDrive, (int) pTiBoost, (int) pTiFreq, (int) pLvRed, (int) pChMix }) add (i);
     return d;
 }
 
@@ -317,7 +317,7 @@ juce::ValueTree Processor::createState()
         a.addChild (juce::ValueTree ("ROW", { { "source", ParamBank::ids()[r.source] }, { "dest", ParamBank::ids()[r.dest] }, { "from", r.from }, { "to", r.to }, { "curve", r.curve } }), -1, nullptr);
     for (int c = 0; c < 128; ++c) if (cc[(size_t) c].load() >= 0) m.addChild (juce::ValueTree ("CC", { { "number", c }, { "param", ParamBank::ids()[cc[(size_t) c].load()] } }), -1, nullptr);
     t.addChild (f, -1, nullptr); t.addChild (a, -1, nullptr); t.addChild (m, -1, nullptr);
-    t.setProperty ("version", 1, nullptr); t.setProperty ("presetName", presetName, nullptr); t.setProperty ("view", view, nullptr); t.setProperty ("autoMap", autoMap.load(), nullptr); t.setProperty ("tunerRef", tunerRef.load(), nullptr);
+    t.setProperty ("version", 1, nullptr); t.setProperty ("presetName", presetName, nullptr); t.setProperty ("view", view, nullptr); t.setProperty ("wakeName", wakeName, nullptr); t.setProperty ("autoMap", autoMap.load(), nullptr); t.setProperty ("tunerRef", tunerRef.load(), nullptr);
     return t;
 }
 
@@ -330,7 +330,7 @@ void Processor::applyState (const juce::ValueTree& in, const juce::File& dir)
     juce::StringArray seen; for (auto c : t) seen.add (c["id"].toString());
     for (int i = 0; i < pCount; ++i) if (! seen.contains (ParamBank::ids()[i])) t.addChild (juce::ValueTree ("PARAM", { { "id", ParamBank::ids()[i] }, { "value", params.par[(size_t) i]->convertFrom0to1 (params.par[(size_t) i]->getDefaultValue()) } }), -1, nullptr);
     params.state.replaceState (t);
-    presetName = t.getProperty ("presetName", "Init"); view = t.getProperty ("view", 1); autoMap = (bool) t.getProperty ("autoMap", true); tunerRef = (float) t.getProperty ("tunerRef", 440.0f);
+    presetName = t.getProperty ("presetName", "Init"); view = t.getProperty ("view", 1); wakeName = t.getProperty ("wakeName", ""); autoMap = (bool) t.getProperty ("autoMap", true); tunerRef = (float) t.getProperty ("tunerRef", 440.0f);
 
     auto find = [&] (const juce::String& p, const char* lib)
     {
@@ -413,6 +413,15 @@ bool Processor::importBundle (const juce::File& in, juce::String& err)
     if (loadPreset (dir.getChildFile (name + ".nkpx"))) return true;
     err = "The preset inside is damaged"; return false;
 }
+
+const std::vector<int>& Processor::wakeParams() { static const std::vector<int> v { pGwEngine, pGwDecay, pGwPre, pGwSize, pGwDiff, pGwMod, pGwMix, pGwLow, pGwHigh, pGwLc, pGwHc, pGwWidth, pGwA, pGwB, pGwDuck, pGwC, pGwTone, pGwRate, pGwDrive }; return v; }
+Processor::WakeSnap Processor::wakeSnap() const { WakeSnap s; s.name = wakeName; for (int i : wakeParams()) s.v.push_back (params.raw[(size_t) i]->load()); return s; }
+void Processor::applyWake (const WakeSnap& s, bool remember)
+{
+    if (remember) { wakeUndo.push_back (wakeSnap()); if (wakeUndo.size() > 50) wakeUndo.erase (wakeUndo.begin()); wakeRedo.clear(); }
+    for (size_t k = 0; k < s.v.size() && k < wakeParams().size(); ++k) { const int i = wakeParams()[k]; setNorm (i, params.par[(size_t) i]->convertTo0to1 (s.v[k])); } wakeName = s.name; if (onChange) onChange();
+}
+void Processor::wakeStep (bool back) { auto& a = back ? wakeUndo : wakeRedo; auto& b = back ? wakeRedo : wakeUndo; if (a.empty()) return; b.push_back (wakeSnap()); const auto s = a.back(); a.pop_back(); applyWake (s, false); }
 
 void Processor::resetControls()
 {

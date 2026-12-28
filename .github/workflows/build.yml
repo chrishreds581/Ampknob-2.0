@@ -8,7 +8,7 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
   mac:
     name: macOS universal
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -G Xcode
@@ -18,7 +18,7 @@ jobs:
           T=$(find build -name NkTests -type f -perm +111 | head -1); set -o pipefail; "$T" | tee test-results-mac.txt
       - run: cmake --build build --config Release --target NamKnobProX_All -- -quiet
       - name: Check both processors are inside
-        run: find build/NamKnobProX_artefacts -path '*Contents/MacOS/*' -type f -exec lipo -info {} \; | tee archs.txt && ! grep -v "x86_64" archs.txt && ! grep -v "arm64" archs.txt
+        run: find build/NamKnobProX_artefacts/Release -path '*Contents/MacOS/*' -type f -exec lipo -info {} \; | tee archs.txt && ! grep -v "x86_64" archs.txt && ! grep -v "arm64" archs.txt
       - name: Import signing certificates
         if: env.CERT != ''
         env: { CERT: "${{ secrets.MACOS_CERTIFICATE_P12 }}", CERT_PW: "${{ secrets.MACOS_CERTIFICATE_PASSWORD }}" }
@@ -36,8 +36,8 @@ jobs:
       - name: Validate plugins
         run: |
           curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip && unzip -q pv.zip
-          V=$(find build/NamKnobProX_artefacts -name '*.vst3' -maxdepth 4 | head -1); ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --validate "$V"
-          A=$(find build/NamKnobProX_artefacts -name '*.component' -maxdepth 4 | head -1); mkdir -p ~/Library/Audio/Plug-Ins/Components; cp -R "$A" ~/Library/Audio/Plug-Ins/Components/; killall -9 AudioComponentRegistrar || true; auval -v aufx Nkpx Vfxa
+          V=$(echo "build/NamKnobProX_artefacts/Release/VST3/NAM KNOB PRO X.vst3"); ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --validate "$V"
+          A=$(echo "build/NamKnobProX_artefacts/Release/AU/NAM KNOB PRO X.component"); mkdir -p ~/Library/Audio/Plug-Ins/Components; cp -R "$A" ~/Library/Audio/Plug-Ins/Components/; killall -9 AudioComponentRegistrar || true; auval -v aufx Nkpx Vfxa
       - uses: actions/upload-artifact@v4
         with: { name: NAM-KNOB-PRO-X-Mac, path: "dist/*\ntest-results-mac.txt" }
   windows:
@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip && 7z x -y pv.zip >/dev/null
-          V=$(find build/NamKnobProX_artefacts -maxdepth 4 -name '*.vst3' -type d | head -1); ./pluginval.exe --strictness-level 5 --validate-in-process --validate "$(cygpath -w "$V")"
+          V=$(echo "build/NamKnobProX_artefacts/Release/VST3/NAM KNOB PRO X.vst3"); ./pluginval.exe --strictness-level 5 --validate-in-process --validate "$(cygpath -w "$V")"
       - name: Package
         shell: pwsh
         run: |

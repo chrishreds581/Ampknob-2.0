@@ -17,7 +17,7 @@ enum P : int
     pLvOn, pLvMode, pLvGain, pLvRed, pLvHf, pLvMix, pLvPos,
     pEqOn, pEqFine, pEq10, pEq31 = pEq10 + 10,
     pDlOn = pEq31 + 31, pDlMode, pDlTime, pDlNote, pDlSync, pDlFb, pDlDiff, pDlMix, pDlLow, pDlHigh, pDlMod, pDlRate, pDlDuck, pDlPing,
-    pGwOn, pGwEngine, pGwDecay, pGwPre, pGwSize, pGwDiff, pGwMod, pGwMix, pGwLow, pGwHigh, pGwLc, pGwHc, pGwWidth, pGwA, pGwB, pGwDuck, pGwFreeze,
+    pGwOn, pGwEngine, pGwDecay, pGwPre, pGwSize, pGwDiff, pGwMod, pGwMix, pGwLow, pGwHigh, pGwLc, pGwHc, pGwWidth, pGwA, pGwB, pGwDuck, pGwFreeze, pGwInf, pGwC, pGwTone, pGwRate, pGwDrive, pGwTails, pGwKill,
     pTiOn, pTiFreq, pTiBoost, pOdOn, pOdDrive, pOdTone, pOdLevel, pPhOn, pPhRate, pPhDepth, pPhRes, pChOn, pChRate, pChDepth, pChMix,
     pSlot0, kSlotParams = 14, pCount = pSlot0 + kSlotParams * kNumSlots
 };
@@ -159,6 +159,13 @@ private:
         add (pGwB, "gw_char_b", "Gravewake Character B", one, .5f, pct);
         add (pGwDuck, "gw_duck", "Gravewake Duck", one, 0, pct);
         tog (pGwFreeze, "gw_freeze", "Gravewake Freeze", false);
+        tog (pGwInf, "gw_infinite", "Gravewake Infinite", false);
+        add (pGwC, "gw_char_c", "Gravewake Character C", one, .3f, pct);
+        add (pGwTone, "gw_tone", "Gravewake Tone", R (-1, 1), 0, pct);
+        add (pGwRate, "gw_mod_rate", "Gravewake Mod Rate", sk (.1f, 5, 1), 1, u ("x", 2));
+        add (pGwDrive, "gw_drive", "Gravewake Drive", one, 0, pct);
+        tog (pGwTails, "gw_tails", "Gravewake Tails", true);
+        tog (pGwKill, "gw_kill_dry", "Gravewake Kill Dry", false);
         tog (pTiOn, "tight_on", "Tight On", false);
         add (pTiFreq, "tight_freq", "Tight Frequency", sk (40, 800, 180), 160, hz);
         add (pTiBoost, "tight_boost", "Tight Boost", R (-6, 24), 6, u (" dB", 1));
