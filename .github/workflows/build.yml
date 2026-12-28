@@ -8,7 +8,7 @@ concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
 jobs:
   mac:
     name: macOS universal
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -G Xcode
@@ -40,6 +40,24 @@ jobs:
           A=$(echo "build/NamKnobProX_artefacts/Release/AU/NAM KNOB PRO X.component"); mkdir -p ~/Library/Audio/Plug-Ins/Components; cp -R "$A" ~/Library/Audio/Plug-Ins/Components/; killall -9 AudioComponentRegistrar || true; auval -v aufx Nkpx Vfxa
       - uses: actions/upload-artifact@v4
         with: { name: NAM-KNOB-PRO-X-Mac, path: "dist/*\ntest-results-mac.txt" }
+      - name: Publish download
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=v$(sed -n 's/^project(NamKnobProX VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "NAM KNOB PRO X ${V#v}" --notes-file Documentation/RELEASE.md || true
+          gh release upload "$V" dist/* --clobber
+  mac-arm-tests:
+    name: Apple Silicon tests
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
+      - run: |
+          cmake --build build --config Release --target NkTests -- -quiet
+          "$(find build -name NkTests -type f -perm +111 | head -1)"
   windows:
     name: Windows x64
     runs-on: windows-2022
@@ -66,17 +84,11 @@ jobs:
           Compress-Archive -Path "build\NamKnobProX_artefacts\Release\VST3\NAM KNOB PRO X.vst3","build\NamKnobProX_artefacts\Release\Standalone\NAM KNOB PRO X.exe" -DestinationPath "dist\NAM-KNOB-PRO-X-Windows-no-installer.zip"
       - uses: actions/upload-artifact@v4
         with: { name: NAM-KNOB-PRO-X-Windows, path: "dist/*\ntest-results-windows.txt" }
-  release:
-    name: Publish downloads
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [mac, windows]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { path: dl, merge-multiple: true }
-      - env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Publish download
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=v$(sed -n 's/^project(NamKnobProX VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "NAM KNOB PRO X ${V#v}" --notes-file Documentation/RELEASE.md
-          find dl -type f -print0 | xargs -0 gh release upload "$V" --clobber
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "NAM KNOB PRO X ${V#v}" --notes-file Documentation/RELEASE.md || true
+          gh release upload "$V" dist/* --clobber
