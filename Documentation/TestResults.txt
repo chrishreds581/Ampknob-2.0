@@ -1,0 +1,117 @@
+
+Neural engine against published PyTorch reference audio
+  pass  hyperwavenet exposes its own parameters   [2 controls, first is gain]
+  pass  hyperwavenet matches PyTorch at 3 knob settings   [largest difference 0.000000149]
+  pass  hyperwavenet output really changes with its knobs
+  pass  concat_wavenet exposes its own parameters   [2 controls, first is gain]
+  pass  concat_wavenet matches PyTorch at 3 knob settings   [largest difference 0.000000002]
+  pass  concat_wavenet output really changes with its knobs
+  pass  ConcatLSTM matches the LSTM equations worked out independently   [largest difference 0.0000000]
+
+Loading captures
+  pass  slot 1: A2.nam   [SlimmableContainer 0.7.0, 48 kHz, 0 controls, drive 0.85, direct]
+  pass  slot 2: wavenet_a1_standard.nam   [WaveNet 0.5.0, 48 kHz, 0 controls, drive 1.00, direct]
+  pass  slot 3: lstm.nam   [LSTM 0.5.4, 48 kHz, 0 controls, drive 0.00, direct]
+  pass  slot 4: wavenet.nam   [WaveNet 0.5.4, 48 kHz, 0 controls, drive 0.07, direct]
+  pass  slot 5: hyper_a2_full.nam   [HyperA2 1.0.0, 48 kHz, 2 controls, drive 0.41, direct]
+  pass  slot 6: hyperwavenet.nam   [HyperWaveNet 1.0.0, 48 kHz, 2 controls, drive 0.01, direct]
+  pass  slot 7: concat_wavenet.nam   [ConcatWaveNet 1.0.0, 48 kHz, 2 controls, drive 0.11, direct]
+  pass  slot 8: baked_lead.nam   [WaveNet 0.7.0, 48 kHz, 0 controls, drive 0.03, direct]
+  pass  slot 9: baked_nominal.nam   [WaveNet 0.7.0, 48 kHz, 0 controls, drive 0.01, direct]
+  pass  slot 10: A2.nam   [SlimmableContainer 0.7.0, 48 kHz, 0 controls, drive 0.85, direct]
+  pass  a parametric Gain control is linked to the main GAIN knob
+  pass  slot 1 makes sound   [-10.6 dB]
+  pass  slot 2 makes sound   [-7.3 dB]
+  pass  slot 3 makes sound   [-13.9 dB]
+  pass  slot 4 makes sound   [-23.9 dB]
+  pass  slot 5 makes sound   [-30.5 dB]
+  pass  slot 6 makes sound   [-13.9 dB]
+  pass  slot 7 makes sound   [-39.9 dB]
+  pass  slot 8 makes sound   [-13.9 dB]
+  pass  slot 9 makes sound   [-13.9 dB]
+  pass  slot 10 makes sound   [-10.6 dB]
+  pass  all ten captures run together in Layer mode
+  pass  multi-core gives the same result as one core   [0.14734 / 0.14734]
+  pass  a damaged file is refused with a message   [[json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing object key - invalid literal; last read: '{ no'; expected string literal]
+  pass  an unknown architecture is named, not played   [No config parser registered for architecture: MysteryNet]
+
+Parametric control in the running plugin
+  pass  dual-size HyperA2 loads
+  pass  main GAIN takes the model's default   [2.00]
+  pass  main GAIN moves the model's own Gain   [change 0.0032]
+  pass  the stored slot control keeps its default while GAIN drives it
+  pass  sweeping a model control makes no clicks   [largest step 0.00024, steady 0.00018]
+
+Morphing
+  pass  late, inverted capture is aligned: level holds across the whole sweep   [spread 0.00 dB]
+  pass  sweeping the big knob makes no clicks   [largest step 0.00916, steady 0.00916]
+  pass  jumping between slots makes no clicks   [largest step 0.00916]
+  pass  only the two neighbours run
+  pass  a slot switched off uses no CPU
+  pass  solo
+  pass  mute
+
+Sample rates
+  pass  44.1 kHz: a 48 kHz capture stays level and on time   [peak off by 0, 1k 0.001 dB, 12k 0.01 dB, latency 29]
+  pass  44.1 kHz: cab IR keeps its level   [-21.62 dB]
+  pass  48.0 kHz: a 48 kHz capture stays level and on time   [peak off by 0, 1k -0.000 dB, 12k -0.00 dB, latency 0]
+  pass  48.0 kHz: cab IR keeps its level   [-21.53 dB]
+  pass  88.2 kHz: a 48 kHz capture stays level and on time   [peak off by 0, 1k 0.001 dB, 12k -0.00 dB, latency 42]
+  pass  88.2 kHz: cab IR keeps its level   [-21.53 dB]
+  pass  96.0 kHz: a 48 kHz capture stays level and on time   [peak off by 2, 1k 0.000 dB, 12k 0.00 dB, latency 44]
+  pass  96.0 kHz: cab IR keeps its level   [-21.54 dB]
+  pass  176.4 kHz: a 48 kHz capture stays level and on time   [peak off by -3, 1k 0.001 dB, 12k 0.00 dB, latency 72]
+  pass  176.4 kHz: cab IR keeps its level   [-21.55 dB]
+  pass  192.0 kHz: a 48 kHz capture stays level and on time   [peak off by -1, 1k 0.000 dB, 12k 0.00 dB, latency 75]
+  pass  192.0 kHz: cab IR keeps its level   [-21.55 dB]
+
+Dual cab
+  pass  WAV loads
+  pass  AIFF loads
+  pass  two equal IRs cancel when one is inverted   [-140.0 dB]
+  pass  pan and blend
+  pass  a 1 ms offset at 500 Hz lands exactly half a cycle late   [-76.8 dB]
+
+Presets, sessions, assignments, MIDI
+  pass  a reopened session has every capture and every control
+  pass  and it sounds the same   [largest difference 0.000000]
+  pass  a reversed-range assignment drives its target   [0.707]
+  pass  export with files   [0 KB ]
+  pass  import on another machine
+  pass  the imported preset uses its own copies of the captures
+  pass  MIDI learn
+  pass  factory presets all run
+
+Audio-thread safety and extremes
+  pass  no memory allocation while playing, morphing and switching reverbs   [0 allocations]
+  pass  40 random control settings at random block sizes stay finite and under the limiter   [peak 0.970]
+  pass  a corrupt input sample does not get stuck in the reverb
+
+Gravewake
+  pass  CRYPT: 3 s decay is right   [RT60 2.96 s, peak 0.19, level -28.3 dB, L/R match 0.05]
+  pass  NAVE: 3 s decay is right   [RT60 2.97 s, peak 0.14, level -31.2 dB, L/R match 0.02]
+  pass  SLAB: 3 s decay is right   [RT60 3.35 s, peak 0.12, level -31.4 dB, L/R match 0.04]
+  pass  COIL: sounds, dies away, stays in range   [RT60 3.19 s, peak 0.44, level -20.9 dB, L/R match 0.63]
+  pass  RISE: 3 s decay is right   [RT60 2.97 s, peak 0.12, level -32.7 dB, L/R match 0.03]
+  pass  BLOOM: sounds, dies away, stays in range   [RT60 4.35 s, peak 0.12, level -32.7 dB, L/R match 0.02]
+  pass  MIST: 3 s decay is right   [RT60 3.61 s, peak 0.12, level -32.6 dB, L/R match 0.01]
+  pass  CHOIR: 3 s decay is right   [RT60 2.98 s, peak 0.12, level -32.0 dB, L/R match 0.01]
+  pass  HALO: sounds, dies away, stays in range   [RT60 3.36 s, peak 0.12, level -32.0 dB, L/R match 0.04]
+  pass  TOMB ECHO: sounds, dies away, stays in range   [RT60 3.31 s, peak 0.12, level -32.7 dB, L/R match 0.61]
+  pass  SEVER: sounds, dies away, stays in range   [RT60 600.00 s, peak 0.23, level -31.3 dB, L/R match 0.00]
+  pass  STONES: sounds, dies away, stays in range   [RT60 600.00 s, peak 0.21, level -27.9 dB, L/R match 0.00]
+  pass  Freeze holds for 11 seconds   [0.4 dB]
+
+Tuner, EQ, delay
+  pass  tuner reads D1 to E5   [worst error 0.02 cents]
+  pass  +6 dB at 1 kHz is +6 dB   [6.00]
+  pass  250 ms delay lands at 250 ms   [250.02 ms]
+
+Speed on this machine (one block at a time, 48 kHz, 128 samples)
+  pass  one standard WaveNet capture   [6.7% of real time]
+  pass  one A2 capture   [3.9% of real time]
+  pass  morph between two A2 captures   [6.2% of real time]
+  pass  one parametric HyperA2   [3.9% of real time]
+  pass  whole rack and all pedals, no capture   [4.6% of real time]
+
+93 passed, 0 failed

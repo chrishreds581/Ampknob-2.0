@@ -1,0 +1,59 @@
+# NAM KNOB PRO X: user manual
+
+## Quick start
+1. Drop .nam captures on the slots, cleanest in slot 1, heaviest in slot 10. Drop several at once and they fill the next free slots.
+2. Play, and turn the big knob. It blends between neighbouring loaded slots and skips empty ones.
+3. Drop a cab IR on IR A. Until you do, a built-in 4x12 is used so direct captures do not sound fizzy.
+
+SORT BY GAIN puts your captures in order from clean to heavy.
+
+## What happens when you load a capture
+The plugin plays a short test phrase through the capture and uses the result to:
+- match its loudness to the others (LEVEL MATCH turns this off)
+- line it up in time and polarity, so blending two captures does not sound hollow
+- guess whether it already includes a cab, and set the slot's IR button. Check this if a capture sounds muffled (turn IR off) or fizzy (turn IR on).
+
+## Slots
+| Control | Does |
+|---|---|
+| IR | Sends this capture through the cab IRs |
+| ON | Off removes it from the morph and frees its CPU |
+| M / S | Mute / solo |
+| EDIT | Model controls, layer amount, file details, order |
+| X | Unload |
+
+Drag one slot onto another to swap them. The small percentage is that capture's CPU use.
+
+## Morph and Layer
+**Morph** sweeps through the slots. The curve menu sets the hand-over: Linear, Smooth, Hold (each capture has a wide centre) or Switch.
+**Layer** plays every active slot together, each at its Layer Amount from EDIT. This uses the most CPU.
+
+## Fixed and parametric captures
+An ordinary NAM capture is one amp setting. It has no knobs of its own, so GAIN changes how hard you drive it and the tone knobs are EQ after it.
+
+A parametric NAM (HyperWaveNet, HyperA2, FiLM A2, ConcatWaveNet, ConcatLSTM, ParametricNAM v1) carries the real amp's controls. They appear under EDIT. When one is called gain, bass, middle, treble, presence or resonance, the matching main knob drives it directly and the plugin's own EQ for that knob steps aside. ASSIGN > PARAMETRIC AUTO-MAP turns this off.
+
+## Assignments
+ASSIGN connects a main knob to other controls. Set FROM and TO for the range (FLIP reverses it) and CURVE for the feel. Use several rows for one knob to link controls. A green dot marks a control that is being driven.
+
+## Knobs
+Drag to turn, Shift-drag for fine, double-click for default, scroll to nudge. Right-click to type a value or learn a MIDI control. Every knob can be automated in your DAW.
+
+## Input
+GATE listens to your dry guitar and acts after the amp. INPUT MATCH feeds each capture the level it was trained at: enter your interface's input level (dBu at full scale) in SETUP first. Captures that do not state a level are left alone.
+
+## Cabs
+Each IR has level, pan, low cut, high cut, ALIGN (delays it by up to 5 ms) and PHASE. BLEND balances A and B when both are loaded.
+
+## Rack
+Signal order: pedals, captures, gate, tone, cab, master, EQ, chorus, delay, Gravewake, output, limiter. The VX-O2 leveler can sit before the amp, after the cab or at the end.
+
+**Gravewake** engines: Crypt (room), Nave (hall), Slab (plate), Coil (spring), Rise (swell), Bloom, Mist (cloud), Choir (vowels), Halo (shimmer), Tomb Echo (tape heads), Sever (gated to reverse), Stones (reflections). The two green knobs change job with the engine. FREEZE holds the tail so you can play over it. Tails ring out when you switch engines or turn the reverb off.
+
+## Presets
+Your presets are in Documents/NAM KNOB PRO X/Presets and remember captures, IRs, slots, assignments and MIDI. EXPORT WITH FILES packs the captures and IRs in too, so the sound opens on another computer. Factory presets change the effects and tone and keep your captures.
+
+## If something is wrong
+- **A slot shows red text:** the file is damaged or uses an architecture this version does not support. It is never played wrongly.
+- **CPU is high:** use A2 captures, set Model Quality to Lite, or raise the buffer size.
+- **No sound in the app:** open Options, pick your interface, and make sure input is not muted.

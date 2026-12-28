@@ -1,0 +1,135 @@
+#pragma once
+#include "../DSP/Common.h"
+#include <juce_events/juce_events.h>
+#include <memory>
+
+namespace nam { class DSP; }
+
+namespace nk
+{
+constexpr int kNumSlots = 10;
+constexpr int kMaxChunk = 256;
+
+constexpr int kMaxCtl = 8;
+
+/** One control that a parametric model declares in its own file. */
+struct ModelControl { juce::String name; float min = 0, max = 1, def = 0; juce::StringArray choices; float defaultNorm() const { return max > min ? (def - min) / (max - min) : 0.0f; } };
+
+/** Main amp knobs that can take over a model's own control of the same name. */
+enum MainKnob { mkGain, mkBass, mkMiddle, mkTreble, mkPresence, mkResonance, kNumMain };
+
+struct SlotSettings
+{
+    float levelDb = 0, mix = 1; bool ir = true, mute = false, solo = false, on = true;
+    std::array<float, kMaxCtl> ctl {};
+};
+enum class MorphMode { morph, layer };
+struct MorphSettings
+{
+    float knob = 1; int curve = 1; MorphMode mode = MorphMode::morph;
+    bool levelMatch = true, inputMatch = false, keepAllRunning = false, multiCore = true;
+    float interfaceDbu = 12;
+};
+
+/** What we learn about a capture when it is loaded, by playing a synthetic guitar phrase through it. */
+struct CaptureInfo
+{
+    juce::String name, detail, path, error, architecture, version;
+    double modelRate = 48000;
+    std::vector<ModelControl> controls;          // empty for ordinary captures
+    std::array<int, kNumMain> mainMap { -1, -1, -1, -1, -1, -1 };   // which control each main knob would drive
+    bool hasLite = false, knowsInput = false; float inputDbu = 0;
+    float matchGain = 1.0f;    // brings the capture to a common loudness
+    float drive = 0.0f;        // 0 clean .. 1 fully saturated
+    bool hasCab = false;       // a speaker is already baked in
+    bool ok = false;
+    std::vector<float> response;
+};
+
+/** One loaded .nam model, resampled to the host rate when needed. */
+class NamEngine
+{
+public:
+    NamEngine();
+    ~NamEngine();
+    static std::unique_ptr<NamEngine> load (const juce::File&, double hostRate, bool lite, CaptureInfo&);
+    void setControls (const float* norm);         // audio thread, only acts on a change
+    int numControls() const;
+    void process (const float* in, float* out, int n);
+    int latency() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+/** Ten capture slots spread over one gain knob. Empty slots are skipped, neighbours are time-aligned and morphed. */
+class WorkerPool;
+
+class MorphAmp : private juce::AsyncUpdater
+{
+public:
+    MorphAmp();
+    ~MorphAmp() override;
+
+    void prepare (double sr);
+    void process (const float* in, float* cabBus, float* directBus, int n, const MorphSettings&, const std::array<SlotSettings, kNumSlots>&);
+    float share (int slot) const { return meters[(size_t) slot].load(); }
+
+    // message thread
+    void loadAsync (int slot, juce::File, bool userAction);
+    void clear (int slot);
+    void setLite (bool);
+    void collectGarbage();
+    float cpu (int s) const { return slots[(size_t) s].cpu.load(); }
+    bool isLoaded (int s) const { return loaded[(size_t) s].load(); }
+    bool isLoading (int s) const { return loading[(size_t) s].load() > 0; }
+    bool anyLoading() const { for (auto& l : loading) if (l.load() > 0) return true; return false; }
+    CaptureInfo info (int s) const { return infos[(size_t) s]; }
+    float activity (int s) const { return meters[(size_t) s].load(); }
+    int modelsRunning() const { return running.load(); }
+    int latencySamples() const { return latency.load(); }
+    double sampleRate() const { return rate; }
+
+    std::function<void (int slot, bool userAction)> onLoaded;
+    std::function<void()> onLatency;
+
+private:
+    struct Slot
+    {
+        juce::SpinLock lock;
+        std::unique_ptr<NamEngine> active, incoming, trash;
+        bool swapWaiting = false;
+        DelayLine align;
+        std::atomic<int> alignDelay { 0 };
+        std::atomic<float> polarity { 1.0f }, match { 1.0f }, inputDbu { -1000.0f }, cpu { 0 };
+        std::array<float, kMaxChunk> in {}, out {};
+        float gain = 0, route = 1;
+        int warm = 0;
+        bool runningNow = false;
+    };
+    struct Done { int slot; int ticket; bool user; std::unique_ptr<NamEngine> eng; CaptureInfo info; };
+
+    void handleAsyncUpdate() override;
+    void install (int slot, std::unique_ptr<NamEngine>);
+    void realign();
+
+    void runSlot (int);
+    friend class WorkerPool;
+    double rate = 48000; bool lite = false;
+    int chunk = 0; bool keepWarm = false;
+    std::array<int, kNumSlots> jobs {};
+    std::unique_ptr<WorkerPool> workers;
+    std::array<Slot, kNumSlots> slots;
+    std::array<CaptureInfo, kNumSlots> infos;
+    std::array<std::atomic<bool>, kNumSlots> loaded {};
+    std::array<std::atomic<int>, kNumSlots> loading {};
+    std::array<int, kNumSlots> tickets {};
+    std::array<std::atomic<float>, kNumSlots> meters {};
+    std::array<std::array<std::atomic<float>, kNumSlots>, kNumSlots> rho {};
+    std::atomic<int> running { 0 }, latency { 0 };
+    juce::CriticalSection doneLock;
+    std::vector<Done> done;
+    juce::ThreadPool pool { 1 };
+};
+} // namespace nk

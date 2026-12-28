@@ -1,0 +1,82 @@
+name: Build installers
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  mac:
+    name: macOS universal
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Xcode
+      - name: Engine tests
+        run: |
+          cmake --build build --config Release --target NkTests -- -quiet
+          T=$(find build -name NkTests -type f -perm +111 | head -1); set -o pipefail; "$T" | tee test-results-mac.txt
+      - run: cmake --build build --config Release --target NamKnobProX_All -- -quiet
+      - name: Check both processors are inside
+        run: find build/NamKnobProX_artefacts -path '*Contents/MacOS/*' -type f -exec lipo -info {} \; | tee archs.txt && ! grep -v "x86_64" archs.txt && ! grep -v "arm64" archs.txt
+      - name: Import signing certificates
+        if: env.CERT != ''
+        env: { CERT: "${{ secrets.MACOS_CERTIFICATE_P12 }}", CERT_PW: "${{ secrets.MACOS_CERTIFICATE_PASSWORD }}" }
+        run: |
+          echo "$CERT" | base64 --decode > c.p12; security create-keychain -p k b.keychain; security default-keychain -s b.keychain; security unlock-keychain -p k b.keychain
+          security import c.p12 -k b.keychain -P "$CERT_PW" -A; security set-key-partition-list -S apple-tool:,apple: -s -k k b.keychain; rm c.p12
+      - name: Package
+        env:
+          SIGN_APP: ${{ secrets.MACOS_SIGN_APP }}
+          SIGN_PKG: ${{ secrets.MACOS_SIGN_INSTALLER }}
+          NOTARY_USER: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash BuildScripts/package-mac.sh
+      - name: Validate plugins
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip && unzip -q pv.zip
+          V=$(find build/NamKnobProX_artefacts -name '*.vst3' -maxdepth 4 | head -1); ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --validate "$V"
+          A=$(find build/NamKnobProX_artefacts -name '*.component' -maxdepth 4 | head -1); mkdir -p ~/Library/Audio/Plug-Ins/Components; cp -R "$A" ~/Library/Audio/Plug-Ins/Components/; killall -9 AudioComponentRegistrar || true; auval -v aufx Nkpx Vfxa
+      - uses: actions/upload-artifact@v4
+        with: { name: NAM-KNOB-PRO-X-Mac, path: "dist/*\ntest-results-mac.txt" }
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Engine tests
+        shell: bash
+        run: |
+          cmake --build build --config Release --target NkTests --parallel
+          T=$(find build -name 'NkTests.exe' | head -1); set -o pipefail; "$T" | tee test-results-windows.txt
+      - run: cmake --build build --config Release --target NamKnobProX_All --parallel
+      - name: Validate plugin
+        shell: bash
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip && 7z x -y pv.zip >/dev/null
+          V=$(find build/NamKnobProX_artefacts -maxdepth 4 -name '*.vst3' -type d | head -1); ./pluginval.exe --strictness-level 5 --validate-in-process --validate "$(cygpath -w "$V")"
+      - name: Package
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc Installers\windows.iss; if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive -Path "build\NamKnobProX_artefacts\Release\VST3\NAM KNOB PRO X.vst3","build\NamKnobProX_artefacts\Release\Standalone\NAM KNOB PRO X.exe" -DestinationPath "dist\NAM-KNOB-PRO-X-Windows-no-installer.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: NAM-KNOB-PRO-X-Windows, path: "dist/*\ntest-results-windows.txt" }
+  release:
+    name: Publish downloads
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dl, merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=v$(sed -n 's/^project(NamKnobProX VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "NAM KNOB PRO X ${V#v}" --notes-file Documentation/RELEASE.md
+          find dl -type f -print0 | xargs -0 gh release upload "$V" --clobber
