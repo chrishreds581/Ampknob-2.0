@@ -44,8 +44,13 @@ struct CaptureInfo
     float gainDb = 0.0f;       // how much more it boosts a quiet note than a loud one: the measure used for sorting
     bool hasCab = false;       // a speaker is already baked in
     bool ok = false;
-    std::vector<float> response;
+    int engineDelay = 0;
+    float phraseLevel = 0.1f;  // loudness of the test phrase itself, so a pedal can be matched to unity
+    std::shared_ptr<const std::vector<float>> response, dry;     // band-limited output and input, for time alignment
 };
+
+/** The test phrase: palm mutes, open strings and a power chord. */
+std::vector<float> guitarPhrase (double sampleRate);
 
 /** One loaded .nam model, resampled to the host rate when needed. */
 class NamEngine
@@ -53,7 +58,7 @@ class NamEngine
 public:
     NamEngine();
     ~NamEngine();
-    static std::unique_ptr<NamEngine> load (const juce::File&, double hostRate, bool lite, CaptureInfo&);
+    static std::unique_ptr<NamEngine> load (const juce::File&, double hostRate, bool lite, CaptureInfo&, bool analyse = true);
     void setControls (const float* norm);         // audio thread, only acts on a change
     int numControls() const;
     void process (const float* in, float* out, int n);
@@ -70,7 +75,8 @@ class WorkerPool;
 class MorphAmp : private juce::AsyncUpdater
 {
 public:
-    MorphAmp();
+    /** As a pedal it aligns captures to the dry guitar, matches them to unity volume and starts no worker threads. */
+    explicit MorphAmp (bool asPedal = false);
     ~MorphAmp() override;
 
     void prepare (double sr);
@@ -95,6 +101,9 @@ public:
     bool anyLoading() const { for (auto& l : loading) if (l.load() > 0) return true; return false; }
     CaptureInfo info (int s) const { return infos[(size_t) s]; }
     float activity (int s) const { return meters[(size_t) s].load(); }
+    bool sounding() const { for (auto& s : slots) if (s.gain > 1.0e-4f) return true; return false; }   // audio thread
+    void rest() { for (auto& s : slots) { s.gain = 0; s.warm = 0; s.runningNow = false; } running = 0; for (auto& m : meters) m = 0.0f; }   // audio thread
+    void takeSwaps();                     // audio thread: picks up newly loaded captures
     int modelsRunning() const { return running.load(); }
     int latencySamples() const { return latency.load(); }
     double sampleRate() const { return rate; }
@@ -124,6 +133,7 @@ private:
     void handleAsyncUpdate() override;
     void install (int slot, std::unique_ptr<NamEngine>);
     void realign();
+    const bool pedal;
 
     void runSlot (int);
     friend class WorkerPool;

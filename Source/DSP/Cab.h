@@ -84,6 +84,10 @@ public:
         }
     }
     IrInfo info[2];
+    /** The impulse responses as they are played, for measuring loudness. Message thread only. */
+    struct Kept { std::vector<float> h; double rate = 48000; };
+    Kept kept[2];
+    bool hasSide (int s) const { return has[s].load(); }
 private:
     /** Scales by energy between 80 Hz and 6 kHz so swapping IRs keeps the volume steady. */
     void push (int s, juce::AudioBuffer<float> b, double rate)
@@ -91,6 +95,7 @@ private:
         Biquad h, l; h.highpass (rate, 80); l.lowpass (rate, 5000); double e = 0;
         for (int i = 0; i < b.getNumSamples(); ++i) { const double y = l (h (b.getSample (0, i))); e += y * y; }
         b.applyGain ((float) (std::sqrt (10000.0 / rate) * 0.9 / std::sqrt (e + 1e-12)));
+        kept[s].h.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples()); kept[s].rate = rate;
         conv[s].loadImpulseResponse (std::move (b), rate, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
         has[s] = true;
     }

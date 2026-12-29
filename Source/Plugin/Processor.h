@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Params.h"
+#include "NamPedal.h"
 #include "../DSP/Cab.h"
 #include "../DSP/Effects.h"
 #include "../DSP/Gravewake.h"
@@ -43,6 +44,19 @@ public:
     juce::String batchNote;                    // what the last batch did, for the display
     juce::uint32 batchNoteAt = 0;
     juce::StringArray batchFailed;
+    /** Measures every loaded capture through its own path (gain, tone, cab) and sets the LEVEL knobs so all are equally loud. */
+    void matchVolumes();
+    int matchTotal() const { return matchN.load(); }
+    int matchDone() const { return matchK.load(); }
+
+    // --- NAM pedals
+    std::array<NamPedal, kPedals> peds;
+    void loadPedal (int ped, const juce::StringArray& paths);          // replaces the set, sorted by gain
+    void loadPedalSlot (int ped, int slot, const juce::File&);
+    void clearPedalSlot (int ped, int slot);
+    void clearPedal (int ped);
+    bool anyLoading() const { bool b = amp.anyLoading() || amp.batchTotal() > 0 || matchN.load() > 0; for (auto& q : peds) b = b || q.amp.anyLoading() || q.amp.batchTotal() > 0; return b; }
+    int modelsRunning() const { int n = amp.modelsRunning(); for (auto& q : peds) n += q.amp.modelsRunning(); return n; }
     void clearSlot (int slot);
     void moveSlot (int from, int to);          // swaps the two slots with all their settings
     void sortByGain();
@@ -112,11 +126,18 @@ private:
 
     double sr = 48000, bpm = 120;
     Gate gate; ToneStack toneCab, toneDirect; FrontPedals pedals; GraphicEq eq; StudioDelay delay; StereoChorus chorus;
+    static juce::Array<juce::File> gather (const juce::StringArray& paths);
+    void updateLatency();
+    void pedalChanged (int ped, bool setDefaults, std::vector<ModelControl> before);
+    bool restoring = false;
     int skipped = 0;
     std::array<bool, kNumMain> ownedBefore {};   // main knobs that a parametric capture was driving when a batch began
     Smooth inG, gainG, masterG, outG, powerG, muteG;
     std::vector<float> monoIn; juce::AudioBuffer<float> dry;
     DelayLine dryLine[2];
+    std::atomic<int> matchN { 0 }, matchK { 0 };
+    juce::CriticalSection matchLock; std::vector<std::pair<int, float>> matchResult; bool matchReady = false;
+    juce::ThreadPool matchPool { 1 };          // last member: stops before anything it uses goes away
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
 };
 } // namespace nk

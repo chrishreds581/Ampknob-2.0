@@ -7,6 +7,8 @@
 
 SORT BY GAIN re-sorts captures you loaded one at a time. Gain is measured by playing the same phrase loud and 20, 40 and 60 dB softer: the less the capture drops, the more gain it has.
 
+**MATCH VOLUMES** measures every loaded capture through your current gain, tone and cab, and sets the LEVEL knobs so all of them are equally loud. Press it again after big changes to those settings.
+
 ## What happens when you load a capture
 The plugin plays a short test phrase through the capture and uses the result to:
 - match its loudness to the others (LEVEL MATCH turns this off)
@@ -45,8 +47,16 @@ GATE listens to your dry guitar and acts after the amp. INPUT MATCH feeds each c
 ## Cabs
 Each IR has level, pan, low cut, high cut, ALIGN (delays it by up to 5 ms) and PHASE. BLEND balances A and B when both are loaded.
 
+## Pedals
+**Four NAM pedals.** Each one works like the amp: load up to ten captures and they are sorted from lowest to highest gain, matched in volume, and swept with MORPH. Click the display or LOAD 10 NAMS, or drop files on the pedal. The numbered boxes are its slots: click an empty one to load a single capture, or a full one for options.
+INPUT sets how hard you hit the pedal, TONE tilts dark to bright, LEVEL sets how hard it hits the next one, and BLEND mixes in your untouched guitar. If a capture is parametric, its own knobs appear on the pedal; captures in the same pedal that share a knob name share the knob.
+Use captures of pedals here. Captures of whole amps load too, but will sound like an amp into an amp.
+
+**Tight, Moss Drive, Undertow** (built-in boost, overdrive and phaser) come before the NAM pedals. **Twin Veil** (stereo chorus) comes after the cab.
+Each pedal that is on runs one or two more captures, so watch the CPU display. A pedal that is off uses none.
+
 ## Rack
-Signal order: pedals, captures, gate, tone, cab, master, EQ, chorus, delay, Gravewake, output, limiter. The VX-O2 leveler can sit before the amp, after the cab or at the end.
+Signal order: built-in pedals, NAM pedals 1 to 4, amp captures, gate, tone, cab, master, EQ, chorus, delay, Gravewake, output, limiter. The VX-O2 leveler can sit before the amp, after the cab or at the end.
 
 ## Gravewake
 Twelve engines: Crypt (room), Nave (hall), Slab (plate), Coil (spring), Rise (swell), Bloom, Mist (cloud), Choir (voices), Halo (shimmer), Tomb Echo (tape heads), Sever (gated to reverse), Stones (256 reflection paths per ear). The three green knobs change job and name with the engine.

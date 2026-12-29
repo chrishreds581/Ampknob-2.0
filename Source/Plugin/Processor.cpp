@@ -11,7 +11,19 @@ Processor::Processor()
     for (auto& v : ccValue) v = -1.0f;
     for (auto& s : mapped) for (auto& m : s) m = -1;
     lastDst.fill (-1);
-    amp.onLatency = [this] { setLatencySamples (amp.latencySamples()); };
+    amp.onLatency = [this] { updateLatency(); };
+    for (int q = 0; q < kPedals; ++q)
+    {
+        auto& d = peds[(size_t) q]; for (auto& s : d.map) for (auto& m : s) m = -1;
+        d.amp.onLatency = [this] { updateLatency(); };
+        d.amp.onLoaded = [this, q] (int, bool user) { pedalChanged (q, user, peds[(size_t) q].controls); };
+        d.amp.onBatch = [this, q] (const juce::StringArray& failed, int n)
+        {
+            auto& e = peds[(size_t) q]; e.note = n == 0 ? juce::String ("None could be loaded") : juce::String (n) + " loaded, low to high gain" + (failed.isEmpty() ? "" : ", " + juce::String (failed.size()) + " failed"); e.noteAt = juce::Time::getMillisecondCounter();
+            batchFailed.addArray (failed); pedalChanged (q, false, e.controls);
+            if (n > 0 && ! params.on (pedParam (q, eOn))) setNorm (pedParam (q, eOn), 1);     // you just loaded it: let it be heard
+        };
+    }
     amp.onLoaded = [this] (int slot, bool user)
     {
         const auto info = amp.info (slot);
@@ -48,7 +60,7 @@ Processor::Processor()
     startTimerHz (60);
 }
 
-Processor::~Processor() { stopTimer(); amp.onLoaded = nullptr; amp.onLatency = nullptr; amp.onBatch = nullptr; }
+Processor::~Processor() { stopTimer(); matchPool.removeAllJobs (true, 20000); for (auto& q : peds) { q.amp.onLoaded = nullptr; q.amp.onLatency = nullptr; q.amp.onBatch = nullptr; } amp.onLoaded = nullptr; amp.onLatency = nullptr; amp.onBatch = nullptr; }
 
 bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
 {
@@ -60,6 +72,7 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
 void Processor::prepareToPlay (double r, int block)
 {
     sr = r;
+    for (auto& q : peds) q.prepare (r);
     amp.prepare (r); cab.prepare (r); gate.prepare (r); toneCab.prepare (r); toneDirect.prepare (r); pedals.prepare (r); leveler.prepare (r);
     eq.prepare (r); delay.prepare (r); wake.prepare (r); chorus.prepare (r); tuner.prepare (r); limiter.prepare (r);
     for (auto* s : { &inG, &gainG, &masterG, &outG, &powerG, &muteG }) s->prepare (r, 15);
@@ -67,7 +80,7 @@ void Processor::prepareToPlay (double r, int block)
     loadMeter.reset (r, block);
     monoIn.assign ((size_t) std::max (block, 256) + 8, 0.0f);
     dry.setSize (2, (int) monoIn.size());
-    setLatencySamples (amp.latencySamples());
+    updateLatency();
 }
 
 void Processor::processBlockBypassed (juce::AudioBuffer<float>& b, juce::MidiBuffer&)
@@ -151,6 +164,8 @@ void Processor::chunk (const float* in, float* L, float* R, int n)
     FrontPedals::P fp { p.on (pTiOn), p.on (pOdOn), p.on (pPhOn), p (pTiFreq), p (pTiBoost), p (pOdDrive), p (pOdTone), p (pOdLevel), p (pPhRate), p (pPhDepth), p (pPhRes) };
     pedals.process (x, n, fp, (int) p (pOS));
 
+    for (int q = 0; q < kPedals; ++q) peds[(size_t) q].process (x, n, p, q);
+
     const int lvPos = (int) p (pLvPos); const bool lv = p.on (pLvOn);
     auto level = [&] (float* a, float* b) { leveler.process (a, b, n, p.on (pLvMode), p (pLvGain), p (pLvRed), p (pLvHf), p (pLvMix)); };
     if (lv && lvPos == 0) level (x, nullptr);
@@ -223,9 +238,19 @@ void Processor::setNorm (int i, float v) { if (auto* q = params.par[(size_t) i])
 
 void Processor::timerCallback()
 {
-    amp.collectGarbage();
+    amp.collectGarbage(); for (auto& q : peds) q.amp.collectGarbage();
+    {
+        std::vector<std::pair<int, float>> done; bool ready = false;
+        { const juce::ScopedLock sl (matchLock); if (matchReady) { ready = true; matchReady = false; done.swap (matchResult); } }
+        if (ready)
+        {
+            matchN = 0; if (! params.on (pLevelMatch)) setNorm (pLevelMatch, 1);
+            for (auto& [s, lvl] : done) if (amp.isLoaded (s)) setNorm (slotParam (s, sLevel), params.par[(size_t) slotParam (s, sLevel)]->convertTo0to1 (lvl));
+            batchNote = done.empty() ? juce::String ("Nothing to match yet") : "Volumes matched on " + juce::String ((int) done.size()) + (done.size() == 1 ? " capture" : " captures"); batchNoteAt = juce::Time::getMillisecondCounter(); if (onChange) onChange();
+        }
+    }
     for (size_t c = 0; c < 128; ++c) if (const float v = ccValue[c].exchange (-1.0f); v >= 0) if (const int t = cc[c].load(); t >= 0) params.par[(size_t) t]->setValueNotifyingHost (v);
-    amp.setLite ((int) params (pQuality) == 1);
+    amp.setLite ((int) params (pQuality) == 1); for (auto& q : peds) q.amp.setLite ((int) params (pQuality) == 1);
     if (clipHold.load() > 0) --clipHold;
 }
 
@@ -259,6 +284,7 @@ std::vector<std::pair<int, juce::String>> Processor::destinations() const
         add (slotParam (s, sLevel)); add (slotParam (s, sMix));
         for (int c = 0; c < std::min (kMaxCtl, (int) info.controls.size()); ++c) add (slotParam (s, sCtl0 + c), "Slot " + juce::String (s + 1) + " Model: " + info.controls[(size_t) c].name);
     }
+    for (int q = 0; q < kPedals; ++q) { for (int k : { (int) eOn, (int) eMorph, (int) eGain, (int) eTone, (int) eLevel, (int) eMix }) add (pedParam (q, k)); const auto& c = peds[(size_t) q].controls; for (int k = 0; k < (int) c.size(); ++k) add (pedParam (q, eCtl0 + k), "NAM Pedal " + juce::String (q + 1) + " Model: " + c[(size_t) k].name); }
     for (int i : { (int) pDlFb, (int) pDlMix, (int) pDlTime, (int) pGwMix, (int) pGwDecay, (int) pGwA, (int) pGwB, (int) pGwC, (int) pGwTone, (int) pGwFreeze, (int) pGwInf, (int) pOdDrive, (int) pTiBoost, (int) pTiFreq, (int) pLvRed, (int) pChMix }) add (i);
     return d;
 }
@@ -282,7 +308,7 @@ void Processor::loadCaptures (int first, const juce::Array<juce::File>& files)
     }
 }
 
-void Processor::loadAll (const juce::StringArray& paths)
+juce::Array<juce::File> Processor::gather (const juce::StringArray& paths)
 {
     auto isNam = [] (const juce::File& f) { return f.hasFileExtension ("nam;pnam"); };
     juce::Array<juce::File> files;
@@ -293,10 +319,119 @@ void Processor::loadAll (const juce::StringArray& paths)
         else if (isNam (f)) files.add (f);
     }
     for (int i = files.size(); --i >= 0;) if (files[i].getFileName().startsWith ("._")) files.remove (i);   // macOS side files on shared drives
+    return files;
+}
+
+void Processor::loadAll (const juce::StringArray& paths)
+{
+    const auto files = gather (paths);
     for (size_t k = 0; k < kNumMain; ++k) { ownedBefore[k] = false; for (auto& m : mapped) ownedBefore[k] = ownedBefore[k] || m[k].load() >= 0; }
     skipped = std::max (0, files.size() - kNumSlots);
     if (files.isEmpty()) { batchNote = "No .nam files there"; batchNoteAt = juce::Time::getMillisecondCounter(); }
     else amp.loadBatch (files);
+    if (onChange) onChange();
+}
+
+//==============================================================================
+void Processor::updateLatency() { int l = amp.latencySamples(); for (auto& q : peds) l += q.amp.latencySamples(); setLatencySamples (l); }
+
+void Processor::pedalChanged (int q, bool defaults, std::vector<ModelControl> before)
+{
+    auto& d = peds[(size_t) q]; d.rebuildControls(); juce::ignoreUnused (defaults);
+    if (! restoring)     // knobs that are new, or now mean something else, start at the model's own default
+        for (size_t k = 0; k < d.controls.size(); ++k)
+            if (k >= before.size() || before[k].name != d.controls[k].name) setNorm (pedParam (q, eCtl0 + (int) k), d.controls[k].defaultNorm());
+    if (onChange) onChange();
+}
+
+void Processor::loadPedal (int q, const juce::StringArray& paths)
+{
+    auto& d = peds[(size_t) q]; const auto files = gather (paths);
+    if (files.isEmpty()) { d.note = "No .nam files there"; d.noteAt = juce::Time::getMillisecondCounter(); } else { restoring = false; d.amp.loadBatch (files); }
+    if (onChange) onChange();
+}
+void Processor::loadPedalSlot (int q, int s, const juce::File& f) { restoring = false; peds[(size_t) q].amp.loadAsync (s, f, true); if (! params.on (pedParam (q, eOn))) setNorm (pedParam (q, eOn), 1); if (onChange) onChange(); }
+void Processor::clearPedalSlot (int q, int s) { auto& d = peds[(size_t) q]; const auto b = d.controls; d.amp.clear (s); pedalChanged (q, false, b); }
+void Processor::clearPedal (int q) { auto& d = peds[(size_t) q]; d.amp.cancelBatch(); for (int s = 0; s < kNumSlots; ++s) if (d.amp.info (s).path.isNotEmpty()) d.amp.clear (s); pedalChanged (q, false, {}); }
+
+//==============================================================================
+/** Loudness as the ear weighs it, of a spectrum that has been through tone stack and cab. */
+void Processor::matchVolumes()
+{
+    if (matchN.load() > 0) return;
+    struct Job { int slot; juce::File file; std::array<float, kMaxCtl> ctl {}; bool cab = false; float trim = 1; };
+    std::vector<Job> jobs; const auto& p = params;
+    const float gainDb = (p (pGain) - 5) * 3.6f, tone[5] = { (p (pBass) - 5) * 2.6f, (p (pMiddle) - 5) * 2.4f, (p (pTreble) - 5) * 2.6f, (p (pPresence) - 5) * 2.2f, (p (pResonance) - 5) * 2.0f };
+    std::array<std::array<float, 5>, kNumSlots> eq {};
+    for (int s = 0; s < kNumSlots; ++s)
+    {
+        if (! amp.isLoaded (s)) continue;
+        const auto info = amp.info (s); Job j; j.slot = s; j.file = juce::File (info.path); j.cab = p.on (pCab) && p.on (slotParam (s, sIr));
+        for (int c = 0; c < kMaxCtl; ++c) j.ctl[(size_t) c] = p.norm (slotParam (s, sCtl0 + c));
+        auto own = [&] (int k) { const int m = autoMap ? mapped[(size_t) s][(size_t) k].load() : -1; if (m >= 0) j.ctl[(size_t) m] = p.norm (pGain + k); return m >= 0; };
+        j.trim = own (mkGain) ? 1.0f : db (gainDb); if (p.on (pInMatch) && info.knowsInput) j.trim *= db (juce::jlimit (-24.0f, 24.0f, p (pInterface) - info.inputDbu));
+        for (int k = 0; k < 5; ++k) eq[(size_t) s][(size_t) k] = own (mkBass + k) ? 0.0f : tone[k];
+        jobs.push_back (j);
+    }
+    if (jobs.empty()) { batchNote = "Load captures first, then match volumes"; batchNoteAt = juce::Time::getMillisecondCounter(); if (onChange) onChange(); return; }
+    std::array<DualCab::Kept, 2> ir { cab.kept[0], cab.kept[1] }; std::array<DualCab::Side, 2> sd; std::array<bool, 2> has { cab.hasSide (0), cab.hasSide (1) };
+    for (int s = 0; s < 2; ++s) { const int b = s ? pBOn : pAOn; sd[(size_t) s] = { p.on (b), p.on (b + 6), p (b + 1), p (b + 2), p (b + 3), p (b + 4), p (b + 5) }; }
+    const float blend = p (pBlend); const bool lite = (int) p (pQuality) == 1; const double rate = sr;
+    matchK = 0; matchN = (int) jobs.size();
+    matchPool.addJob ([this, jobs, eq, ir, sd, has, blend, lite, rate]
+    {
+        using C = std::complex<float>;
+        const auto phrase = guitarPhrase (rate); int ord = 1; while ((1 << ord) < (int) phrase.size() + 8192) ++ord;
+        const int N = 1 << ord, H = N / 2; juce::dsp::FFT fft (ord);
+        // The cab as it stands now: both IRs with their level, polarity, delay, filters and blend.
+        std::vector<float> cabPow ((size_t) H, 1.0f), weight ((size_t) H);
+        {
+            std::vector<C> h[2]; int o2[2] {};
+            for (size_t s = 0; s < 2; ++s) if (has[s] && ! ir[s].h.empty())
+            {
+                int o = 1; while ((1 << o) < (int) ir[s].h.size() * 2) ++o; o = std::max (o, 13); o2[s] = 1 << o; std::vector<float> b ((size_t) (2 * o2[s]), 0.0f); std::copy (ir[s].h.begin(), ir[s].h.end(), b.begin());
+                juce::dsp::FFT f (o); f.performRealOnlyForwardTransform (b.data()); for (int k = 0; k <= o2[s] / 2; ++k) h[s].push_back ({ b[(size_t) (2 * k)], b[(size_t) (2 * k + 1)] });
+            }
+            const bool two = has[1] && sd[1].on, one = sd[0].on; Biquad lc[2], l2[2], hc[2], h2[2], k1, k2; k1.highpass (rate, 38, .5); k2.highshelf (rate, 1500, 4);
+            for (size_t s = 0; s < 2; ++s) { lc[s].highpass (rate, sd[s].lc); l2[s].highpass (rate, sd[s].lc, .6); hc[s].lowpass (rate, sd[s].hc); h2[s].lowpass (rate, sd[s].hc, .6); }
+            for (int k = 1; k < H; ++k)
+            {
+                const double hz = k * rate / N; C l, r;
+                for (size_t s = 0; s < 2; ++s)
+                {
+                    if (h[s].empty() || ! sd[s].on) continue; const double at = hz * o2[s] / ir[s].rate; if (at >= (double) h[s].size() - 1) continue;
+                    const float w = one && two ? (s == 0 ? std::cos (blend * kPi * .5f) : std::sin (blend * kPi * .5f)) : 1.0f; double d = sd[s].level; if (sd[s].lc > 21) d += lc[s].magnitudeDb (hz, rate) + l2[s].magnitudeDb (hz, rate); if (sd[s].hc < 19500) d += hc[s].magnitudeDb (hz, rate) + h2[s].magnitudeDb (hz, rate);
+                    const C v = h[s][(size_t) (at + .5)] * std::polar (w * db ((float) d) * (sd[s].flip ? -1.0f : 1.0f), (float) (-2 * juce::MathConstants<double>::pi * hz * sd[s].alignMs * .001));
+                    l += v * std::sqrt (std::min (1.0f, 1 - sd[s].pan)); r += v * std::sqrt (std::min (1.0f, 1 + sd[s].pan));
+                }
+                cabPow[(size_t) k] = .5f * (std::norm (l) + std::norm (r)); weight[(size_t) k] = db ((float) (2 * (k1.magnitudeDb (hz, rate) + k2.magnitudeDb (hz, rate))));
+            }
+        }
+        std::vector<std::pair<int, float>> loud;
+        for (auto& j : jobs)
+        {
+            CaptureInfo info; auto e = NamEngine::load (j.file, rate, lite, info);
+            if (e != nullptr)
+            {
+                e->setControls (j.ctl.data()); std::vector<float> z (kMaxChunk, 0.0f), o (kMaxChunk); for (double t = 0; t < rate * .4; t += kMaxChunk) e->process (z.data(), o.data(), kMaxChunk);   // let smoothed controls arrive
+                std::vector<float> b ((size_t) (2 * N), 0.0f), in (kMaxChunk);
+                for (size_t i = 0; i < phrase.size(); i += kMaxChunk) { const int n = (int) std::min<size_t> (kMaxChunk, phrase.size() - i); for (int k = 0; k < n; ++k) in[(size_t) k] = phrase[i + (size_t) k] * j.trim; e->process (in.data(), b.data() + i, n); }
+                float rest = 0; for (float q : o) rest += q / (float) kMaxChunk; for (size_t i = 0; i < phrase.size(); ++i) b[i] -= rest;      // a steady offset is silent, but would count as loudness here
+                fft.performRealOnlyForwardTransform (b.data());
+                Biquad t[5]; const auto& q = eq[(size_t) j.slot]; t[0].lowshelf (rate, 140, q[0]); t[1].peak (rate, 620, .65, q[1]); t[2].highshelf (rate, 2300, q[2]); t[3].peak (rate, 4300, .8, q[3]); t[4].peak (rate, 88, 1.3, q[4]);
+                double sum = 1e-15; float tn = 1; for (int k = 1; k < H; ++k) { if ((k & 15) == 1) { double d = 0; for (auto& f : t) d += f.magnitudeDb (k * rate / N, rate); tn = db ((float) d); } const float re = b[(size_t) (2 * k)], im = b[(size_t) (2 * k + 1)]; sum += (double) (re * re + im * im) * weight[(size_t) k] * tn * tn * (j.cab ? cabPow[(size_t) k] : 1.0f); }
+                loud.push_back ({ j.slot, (float) (10 * std::log10 (sum)) + toDb (info.matchGain) });
+            }
+            ++matchK;
+        }
+        // Meet in the middle, then shift everything together if a knob would run out of travel.
+        if (! loud.empty())
+        {
+            std::vector<float> v; for (auto& l : loud) v.push_back (l.second); std::sort (v.begin(), v.end()); float target = v[v.size() / 2];
+            target = std::min (target, v.front() + 12.0f); for (auto& l : loud) l.second = juce::jlimit (-24.0f, 12.0f, target - l.second);
+        }
+        const juce::ScopedLock sl (matchLock); matchResult = std::move (loud); matchReady = true;
+    });
     if (onChange) onChange();
 }
 
@@ -349,6 +484,7 @@ juce::ValueTree Processor::createState()
     for (auto* n : { "FILES", "ASSIGN", "MIDI" }) t.removeChild (t.getChildWithName (n), nullptr);
     juce::ValueTree f ("FILES"), a ("ASSIGN"), m ("MIDI");
     for (int s = 0; s < kNumSlots; ++s) if (auto p = amp.info (s).path; p.isNotEmpty()) f.setProperty ("slot" + juce::String (s + 1), p, nullptr);
+    for (int q = 0; q < kPedals; ++q) for (int s = 0; s < kNumSlots; ++s) if (auto p = peds[(size_t) q].amp.info (s).path; p.isNotEmpty()) f.setProperty ("ped" + juce::String (q + 1) + "slot" + juce::String (s + 1), p, nullptr);
     f.setProperty ("irA", cab.info[0].path, nullptr); f.setProperty ("irB", cab.info[1].path, nullptr);
     for (auto& r : rows) if (r.source >= 0 && r.dest >= 0)
         a.addChild (juce::ValueTree ("ROW", { { "source", ParamBank::ids()[r.source] }, { "dest", ParamBank::ids()[r.dest] }, { "from", r.from }, { "to", r.to }, { "curve", r.curve } }), -1, nullptr);
@@ -378,7 +514,18 @@ void Processor::applyState (const juce::ValueTree& in, const juce::File& dir)
         const auto hits = library (lib).findChildFiles (juce::File::findFiles, true, name);
         return hits.isEmpty() ? (juce::File::isAbsolutePath (p) ? juce::File (p) : library (lib).getChildFile (name)) : hits[0];
     };
-    amp.cancelBatch();
+    amp.cancelBatch(); restoring = true;      // pedal knobs come from the file, not from the models' defaults
+    for (int q = 0; q < kPedals; ++q)
+    {
+        auto& d = peds[(size_t) q]; d.amp.cancelBatch();
+        for (int s = 0; s < kNumSlots; ++s)
+        {
+            const auto file = find (f["ped" + juce::String (q + 1) + "slot" + juce::String (s + 1)].toString(), "Captures");
+            if (file == juce::File()) { if (d.amp.info (s).path.isNotEmpty()) d.amp.clear (s); }
+            else if (! (d.amp.isLoaded (s) && ! d.amp.isLoading (s) && d.amp.info (s).path == file.getFullPathName())) d.amp.loadAsync (s, file, false);
+        }
+        d.rebuildControls();
+    }
     for (int s = 0; s < kNumSlots; ++s)
     {
         const auto file = find (f["slot" + juce::String (s + 1)].toString(), "Captures");
@@ -474,6 +621,11 @@ void Processor::resetControls()
             if (k >= sCtl0 && k - sCtl0 < (int) info.controls.size()) d = info.controls[(size_t) (k - sCtl0)].defaultNorm();
             setNorm (slotParam (s, k), d);
         }
+    }
+    for (int q = 0; q < kPedals; ++q)
+    {
+        for (int k = eMorph; k < eCtl0; ++k) setNorm (pedParam (q, k), params.par[(size_t) pedParam (q, k)]->getDefaultValue());
+        setNorm (pedParam (q, eOn), 0); const auto& c = peds[(size_t) q].controls; for (int k = 0; k < kMaxCtl; ++k) setNorm (pedParam (q, eCtl0 + k), k < (int) c.size() ? c[(size_t) k].defaultNorm() : .5f);
     }
     if (onChange) onChange();
 }

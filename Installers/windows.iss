@@ -1,5 +1,5 @@
 #define N "NAM KNOB PRO X"
-#define V "1.1.0"
+#define V "1.2.0"
 #define A "..\build\NamKnobProX_artefacts\Release"
 [Setup]
 AppId={{7B0E2D8C-4E0B-4F47-9C55-6D1C2E5A9F31}

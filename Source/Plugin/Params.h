@@ -19,9 +19,11 @@ enum P : int
     pDlOn = pEq31 + 31, pDlMode, pDlTime, pDlNote, pDlSync, pDlFb, pDlDiff, pDlMix, pDlLow, pDlHigh, pDlMod, pDlRate, pDlDuck, pDlPing,
     pGwOn, pGwEngine, pGwDecay, pGwPre, pGwSize, pGwDiff, pGwMod, pGwMix, pGwLow, pGwHigh, pGwLc, pGwHc, pGwWidth, pGwA, pGwB, pGwDuck, pGwFreeze, pGwInf, pGwC, pGwTone, pGwRate, pGwDrive, pGwTails, pGwKill,
     pTiOn, pTiFreq, pTiBoost, pOdOn, pOdDrive, pOdTone, pOdLevel, pPhOn, pPhRate, pPhDepth, pPhRes, pChOn, pChRate, pChDepth, pChMix,
-    pSlot0, kSlotParams = 14, pCount = pSlot0 + kSlotParams * kNumSlots
+    pSlot0, kSlotParams = 14, pPed0 = pSlot0 + kSlotParams * kNumSlots, kPedals = 4, kPedParams = 14, pCount = pPed0 + kPedals * kPedParams
 };
 enum SlotP { sLevel, sIr, sMute, sSolo, sOn, sMix, sCtl0 };
+enum PedP { eOn, eMorph, eGain, eTone, eLevel, eMix, eCtl0 };
+constexpr int pedParam (int ped, int k) { return pPed0 + ped * kPedParams + k; }
 constexpr int slotParam (int slot, int k) { return pSlot0 + slot * kSlotParams + k; }
 
 inline const juce::StringArray kNotes { "1/1", "1/2D", "1/2", "1/2T", "1/4D", "1/4", "1/4T", "1/8D", "1/8", "1/8T", "1/16D", "1/16", "1/16T" };
@@ -191,6 +193,17 @@ private:
             tog (b + sOn, i + "on", n + "Active", true);
             add (b + sMix, (i + "mix").toRawUTF8(), n + "Layer Amount", one, 1, pct);
             for (int c = 0; c < kMaxCtl; ++c) add (b + sCtl0 + c, (i + "ctl" + juce::String (c + 1)).toRawUTF8(), n + "Model Control " + juce::String (c + 1), one, .5f, pct);
+        }
+        for (int s = 0; s < kPedals; ++s)
+        {
+            const juce::String i = "nampedal" + juce::String (s + 1) + "_", n = "NAM Pedal " + juce::String (s + 1) + " "; const int b = pedParam (s, 0);
+            tog (b + eOn, i + "on", n + "On", false);
+            add (b + eMorph, (i + "morph").toRawUTF8(), n + "Morph", R (1, 10), 1, u ("", 2));
+            add (b + eGain, (i + "gain").toRawUTF8(), n + "Input", R (-24, 24), 0, u (" dB", 1));
+            add (b + eTone, (i + "tone").toRawUTF8(), n + "Tone", R (-1, 1), 0, pct);
+            add (b + eLevel, (i + "level").toRawUTF8(), n + "Level", R (-24, 24), 0, u (" dB", 1));
+            add (b + eMix, (i + "blend").toRawUTF8(), n + "Blend", one, 1, pct);
+            for (int c = 0; c < kMaxCtl; ++c) add (b + eCtl0 + c, (i + "ctl" + juce::String (c + 1)).toRawUTF8(), n + "Model Control " + juce::String (c + 1), one, .5f, pct);
         }
         jassert (id.size() == pCount);
         if (ids().isEmpty()) ids() = id;

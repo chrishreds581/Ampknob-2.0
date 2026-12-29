@@ -7,7 +7,9 @@ A guitar amp built from up to ten NAM captures, with one big knob that morphs be
 - LOAD 10 NAMS: choose or drop a whole set and it is sorted from lowest to highest gain
 - Ten slots for standard and parametric captures, matched in level, time and polarity
 - Real parametric NAM: HyperWaveNet, ConcatWaveNet, ConcatLSTM, HyperA2, FiLM A2, ParametricNAM v1
-- Dual cab IR, gate, tuner, four pedals, opto leveler, 10/31-band EQ, multi-delay
+- Four NAM pedals, each holding ten captures with its own morph knob and parametric controls
+- MATCH VOLUMES sets every capture to the same loudness
+- Dual cab IR, gate, tuner, four built-in pedals, opto leveler, 10/31-band EQ, multi-delay
 - Gravewake, a twelve-engine reverb with Freeze, Infinite and 312 presets
 - Knob assignments, MIDI learn, presets that can carry their captures with them
 

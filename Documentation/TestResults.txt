@@ -49,6 +49,27 @@ Load 10 NAMs, sorted by gain
   pass  opening a session cancels a batch in progress
   pass  ten shuffled captures land low to high: baked_lead.nam   [order 0 1 2 3 4 5 6 7 8 9   gain dB 0.0 0.0 0.0 0.0 0.0 0.1 0.1 0.3 0.7 1.7 ]
 
+MATCH VOLUMES
+  pass  six very different captures end up equally loud, through cab, tone and gain   [spread 11.2 dB before, 0.17 dB after (35.2 35.3 35.2 35.3 35.2 35.3)]
+  pass  it says what it did   [Volumes matched on 6 captures]
+  pass  with nothing loaded it says so
+
+NAM pedals
+  pass  all four pedals hold ten captures, lowest to highest gain
+  pass  a pedal switches on when you load it
+  pass  a pedal that is off uses no CPU
+  pass  every capture sits near unity volume   [1.2 to 2.1 dB against the dry guitar]
+  pass  turning MORPH up adds drive   [harmonics 0.071 to 0.390]
+  pass  stomping on and off has no click and no gap   [largest step 0.0437, steady 0.0454, lowest level 0.081]
+  pass  BLEND lines the pedal up with the dry guitar   [0.00 dB]
+  pass  and reports its delay to the DAW   [23 samples]
+  pass  timing stays the same with the pedal off
+  pass  parametric captures share one set of knobs   [gain, mode, Boost]
+  pass  the pedal's Gain knob moves the model itself   [change 0.0191]
+  pass  a saved session brings back pedal captures and knobs
+  pass  pedal captures travel in exported presets
+  pass  and load from the bundle
+
 Parametric control in the running plugin
   pass  dual-size HyperA2 loads
   pass  main GAIN takes the model's default   [2.00]
@@ -153,7 +174,7 @@ Gravewake
   pass  moving every control stays smooth: STONES   [roughness 0.00512, steady 0.00018]
   pass  factory reverbs are all different   [312 presets, 0 near-duplicates]
   pass  every factory reverb makes a sane sound   [peaks 0.047 to 1.73 (Coil: Signal Lost)]
-  pass  CPU per engine   [CRYPT 2.6%  NAVE 2.6%  SLAB 2.1%  COIL 5.2%  RISE 2.3%  BLOOM 2.6%  MIST 3.1%  CHOIR 2.4%  HALO 2.8%  TOMB ECHO 2.6%  SEVER 2.4%  STONES 8.4%  ]
+  pass  CPU per engine   [CRYPT 2.3%  NAVE 2.4%  SLAB 1.9%  COIL 4.8%  RISE 2.0%  BLOOM 2.2%  MIST 2.9%  CHOIR 2.2%  HALO 2.6%  TOMB ECHO 2.3%  SEVER 2.2%  STONES 7.6%  ]
 
 Tuner, EQ, delay
   pass  tuner reads D1 to E5   [worst error 0.02 cents]
@@ -161,13 +182,13 @@ Tuner, EQ, delay
   pass  250 ms delay lands at 250 ms   [250.02 ms]
 
 Speed on this machine (one block at a time, 48 kHz, 128 samples)
-  pass  one standard WaveNet capture   [6.6% of real time]
-  pass  one A2 capture   [3.8% of real time]
-  pass  morph between two A2 captures   [6.2% of real time]
-  pass  one parametric HyperA2   [3.7% of real time]
-  pass  whole rack and all pedals, no capture   [5.0% of real time]
+  pass  one standard WaveNet capture   [6.0% of real time]
+  pass  one A2 capture   [3.3% of real time]
+  pass  morph between two A2 captures   [5.9% of real time]
+  pass  one parametric HyperA2   [3.3% of real time]
+  pass  whole rack and all pedals, no capture   [4.8% of real time]
 
-144 passed, 0 failed
+161 passed, 0 failed
 
 The finished VST3, opened like a DAW opens it
   pass  the plugin is recognised   [NAM KNOB PRO X.vst3]

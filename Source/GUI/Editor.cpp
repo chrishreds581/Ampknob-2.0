@@ -54,7 +54,7 @@ struct TunerView : Widget
 struct CpuView : Widget
 {
     CpuView (Processor& p) : Widget (p) { setTooltip ("Real time used by the audio engine, and how many captures are running right now."); }
-    void tick() override { const float v = (float) proc.loadMeter.getLoadAsProportion(); const int n = proc.amp.modelsRunning(); sm += .15f * (v - sm); if (++div % 8 == 0 || n != models) { models = n; repaint(); } }
+    void tick() override { const float v = (float) proc.loadMeter.getLoadAsProportion(); const int n = proc.modelsRunning(); sm += .15f * (v - sm); if (++div % 8 == 0 || n != models) { models = n; repaint(); } }
     void paint (Graphics& g) override { auto b = getLocalBounds().toFloat().reduced (1); screen (g, b); auto t = b.reduced (7, 3); text (g, "CPU " + juce::String (juce::roundToInt (sm * 100)) + "%", t, fSemi (12), sm > .8f ? col::red : col::amber, juce::Justification::centredLeft); text (g, juce::String (models) + (models == 1 ? " model" : " models"), t, fSemi (12), col::amber, juce::Justification::centredRight); g.setColour (col::char2); g.fillRect (b.getX() + 6, b.getBottom() - 5, b.getWidth() - 12, 2.0f); g.setColour (sm > .8f ? col::red : col::amber); g.fillRect (b.getX() + 6, b.getBottom() - 5, (b.getWidth() - 12) * clamp01 (sm), 2.0f); }
     float sm = 0; int models = 0, div = 0;
 };
@@ -111,7 +111,7 @@ struct Readout : Widget
         juce::String s; bool any = false, bad = false; const bool layer = proc.params.on (pMode); juce::StringArray n;
         for (int i = 0; i < kNumSlots; ++i) { any |= proc.amp.isLoaded (i) || proc.amp.isLoading (i); bad |= ! proc.amp.isLoaded (i) && proc.amp.info (i).error.isNotEmpty(); if (proc.amp.isLoaded (i) && proc.amp.share (i) > .02f) n.add (layer ? juce::String (i + 1) : juce::String (i + 1) + "  " + proc.amp.info (i).name); }
         const bool note = proc.batchNote.isNotEmpty() && juce::Time::getMillisecondCounter() - proc.batchNoteAt < 7000;
-        s = proc.amp.batchTotal() > 0 ? "Measuring gain, capture " + juce::String (std::min (proc.amp.batchTotal(), proc.amp.batchDone() + 1)) + " of " + juce::String (proc.amp.batchTotal()) : note ? proc.batchNote : proc.amp.anyLoading() ? "Loading capture..." : ! any && bad ? "Those captures could not be loaded" : ! any ? "Drop a .nam capture on any slot to begin" : n.isEmpty() ? "No active capture" : layer ? "Layering slots " + n.joinIntoString (" + ") : n.joinIntoString ("   >   "); if (s != t) { t = s; repaint(); }
+        s = proc.amp.batchTotal() > 0 ? "Measuring gain, capture " + juce::String (std::min (proc.amp.batchTotal(), proc.amp.batchDone() + 1)) + " of " + juce::String (proc.amp.batchTotal()) : proc.matchTotal() > 0 ? "Matching volumes, " + juce::String (std::min (proc.matchTotal(), proc.matchDone() + 1)) + " of " + juce::String (proc.matchTotal()) : note ? proc.batchNote : proc.amp.anyLoading() ? "Loading capture..." : ! any && bad ? "Those captures could not be loaded" : ! any ? "Drop a .nam capture on any slot to begin" : n.isEmpty() ? "No active capture" : layer ? "Layering slots " + n.joinIntoString (" + ") : n.joinIntoString ("   >   "); if (s != t) { t = s; repaint(); }
     }
     void paint (Graphics& g) override { auto b = getLocalBounds().toFloat().reduced (1); screen (g, b); g.setFont (fSemi (13)); g.setColour (col::amber); g.drawFittedText (t, b.reduced (8, 0).toNearestInt(), juce::Justification::centred, 1, .7f); }
     juce::String t;
@@ -313,7 +313,7 @@ struct AssignPanel : Panel
         {
             start = proc.getAssignments()[(size_t) row]; y0 = e.position.y; if (cell > 1) return; juce::PopupMenu m; m.addItem (1, "None");
             if (cell == 0) for (int s : Processor::sources()) m.addItem (s + 10, proc.params.par[(size_t) s]->getName (40), true, s == start.source);
-            else { juce::PopupMenu sub[kNumSlots], cabm, fx; bool any[kNumSlots] {}; for (auto& d : proc.destinations()) { if (d.first >= pSlot0) { const int s = (d.first - pSlot0) / kSlotParams; sub[s].addItem (d.first + 10, d.second, true, d.first == start.dest); any[s] = true; } else if (d.first >= pCab && d.first <= pBlend) cabm.addItem (d.first + 10, d.second, true, d.first == start.dest); else if (d.first > pBlend) fx.addItem (d.first + 10, d.second, true, d.first == start.dest); else m.addItem (d.first + 10, d.second, true, d.first == start.dest); } m.addSeparator(); m.addSubMenu ("Cab IRs", cabm); m.addSubMenu ("Pedals and rack", fx); for (int s = 0; s < kNumSlots; ++s) if (any[s]) m.addSubMenu ("Slot " + juce::String (s + 1) + (proc.amp.isLoaded (s) ? "   " + proc.amp.info (s).name : ""), sub[s]); }
+            else { juce::PopupMenu sub[kNumSlots], ped[kPedals], cabm, fx; bool any[kNumSlots] {}; for (auto& d : proc.destinations()) { if (d.first >= pPed0) { const int s = (d.first - pPed0) / kPedParams; ped[s].addItem (d.first + 10, d.second, true, d.first == start.dest); } else if (d.first >= pSlot0) { const int s = (d.first - pSlot0) / kSlotParams; sub[s].addItem (d.first + 10, d.second, true, d.first == start.dest); any[s] = true; } else if (d.first >= pCab && d.first <= pBlend) cabm.addItem (d.first + 10, d.second, true, d.first == start.dest); else if (d.first > pBlend) fx.addItem (d.first + 10, d.second, true, d.first == start.dest); else m.addItem (d.first + 10, d.second, true, d.first == start.dest); } m.addSeparator(); m.addSubMenu ("Cab IRs", cabm); m.addSubMenu ("Pedals and rack", fx); for (int s = 0; s < kPedals; ++s) m.addSubMenu ("NAM pedal " + juce::String (s + 1), ped[s]); for (int s = 0; s < kNumSlots; ++s) if (any[s]) m.addSubMenu ("Slot " + juce::String (s + 1) + (proc.amp.isLoaded (s) ? "   " + proc.amp.info (s).name : ""), sub[s]); }
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [w = juce::Component::SafePointer<Cell> (this)] (int r) { if (! w || r == 0) return; auto a = w->proc.getAssignments()[(size_t) w->row]; (w->cell == 0 ? a.source : a.dest) = r == 1 ? -1 : r - 10; w->proc.setAssignment (w->row, a); w->owner.repaint(); });
         }
         void mouseDrag (const juce::MouseEvent& e) override { if (cell < 2) return; auto a = start; const float d = (y0 - e.position.y) / 160; if (cell == 2) a.from = clamp01 (a.from + d); else if (cell == 3) a.to = clamp01 (a.to + d); else a.curve = juce::jlimit (.2f, 5.0f, a.curve * std::pow (4.0f, d)); proc.setAssignment (row, a); repaint(); }
@@ -424,7 +424,7 @@ struct Backdrop : juce::Component
         g.setColour (juce::Colours::black.withAlpha (.22f)); for (float x : { 240.0f, 652.0f }) g.fillRect (x, 96.0f, 1.0f, 340.0f); g.setColour (juce::Colours::white.withAlpha (.5f)); for (float x : { 241.0f, 653.0f }) g.fillRect (x, 96.0f, 1.0f, 340.0f);
         title (g, "INPUT", 134, 86); title (g, "NAM VFX MORPH", 446, 86); title (g, "TONE", 776, 86); g.setColour (juce::Colours::black.withAlpha (.12f)); g.fillRect (36.0f, 272.0f, 196.0f, 1.0f);
         const RectF cb (900, 84, 316, 358); g.setColour (juce::Colours::white.withAlpha (.5f)); g.drawRoundedRectangle (cb.translated (0, 1), 7, 1); g.setGradientFill ({ Colour (0xff2b2c31), 0, cb.getY(), Colour (0xff141518), 0, cb.getBottom(), false }); g.fillRoundedRectangle (cb, 7); g.setColour (juce::Colours::black); g.drawRoundedRectangle (cb, 7, 1.2f); text (g, "DUAL CAB IR", { 914, 92, 160, 18 }, fSemi (13.5f, .06f), col::pale, juce::Justification::centredLeft); g.setColour (juce::Colours::white.withAlpha (.1f)); g.fillRect (1057.5f, 118.0f, 1.0f, 258.0f); text (g, "IR A", { 914, 116, 60, 18 }, fSemi (13), col::pale, juce::Justification::centredLeft); text (g, "IR B", { 1066, 116, 60, 18 }, fSemi (13), col::pale, juce::Justification::centredLeft); text (g, "A", { 1008, 395, 20, 18 }, fSemi (13), col::amber); text (g, "B", { 1088, 395, 20, 18 }, fSemi (13), col::amber);
-        text (g, "NAM MODEL SLOTS", { 32, 448, 150, 14 }, fSemi (11.5f, .08f), col::ink, juce::Justification::centredLeft); text (g, "Drop .nam files on a slot. Drag a slot to reorder. Double-click for its controls.", { 176, 448, 470, 14 }, fMed (11), col::inkSoft, juce::Justification::centredLeft);
+        text (g, "NAM MODEL SLOTS", { 32, 448, 150, 14 }, fSemi (11.5f, .08f), col::ink, juce::Justification::centredLeft); text (g, "Drop .nam files on a slot. Drag a slot to reorder. Double-click for its controls.", { 176, 448, 490, 14 }, fMed (11), col::inkSoft, juce::Justification::centredLeft);
         if (proc.view == 1)
         {
             float y = HEAD; unit (g, y, kLev, Colour (0xff6d5c45), Colour (0xff41362a), "VX-O2", "TUBE OPTO LEVELER", col::amber, 21); text (g, "MODE", { 482, y + 8, 88, 12 }, fSemi (8.8f, .08f), col::pale); text (g, "POSITION", { 1072, y + 6, 100, 12 }, fSemi (8.8f, .08f), col::pale); y += kLev;
@@ -435,7 +435,14 @@ struct Backdrop : juce::Component
         if (proc.view == 2)
         {
             const RectF bd (14, HEAD + 2, W - 28, RACK - 14); metal (g, bd, Colour (0xff26272b), Colour (0xff131417), .12f, 31); struct D { const char *n, *s; Colour a, b; }; const D d[4] = { { "TIGHT", "BOOST + LOW CUT", Colour (0xffb8472e), Colour (0xff6e2115) }, { "MOSS DRIVE", "OVERDRIVE", Colour (0xff4f9a55), Colour (0xff21522a) }, { "UNDERTOW", "PHASER", Colour (0xffd59a32), Colour (0xff855013) }, { "TWIN VEIL", "STEREO CHORUS", Colour (0xff4b86b8), Colour (0xff1d4468) } };
-            for (int i = 0; i < 4; ++i) { const RectF r (76 + (float) i * 280, HEAD + 34, 248, 420); g.setColour (juce::Colours::black.withAlpha (.5f)); g.fillRoundedRectangle (r.translated (0, 9), 16); g.setGradientFill ({ d[i].a, r.getX(), r.getY(), d[i].b, r.getRight(), r.getBottom(), false }); g.fillRoundedRectangle (r, 14); juce::Random z (i + 60); for (int k = 0; k < 900; ++k) { g.setColour (juce::Colours::white.withAlpha (z.nextFloat() * .09f)); g.fillRect (r.getX() + 6 + z.nextFloat() * (r.getWidth() - 12), r.getY() + 6 + z.nextFloat() * (r.getHeight() - 12), 1.2f, 1.2f); } g.setColour (juce::Colours::white.withAlpha (.35f)); g.drawRoundedRectangle (r.reduced (1.5f), 13, 1.2f); for (float x : { r.getX() + 14, r.getRight() - 14 }) for (float y : { r.getY() + 14, r.getBottom() - 14 }) screw (g, x, y, 5, x + y); text (g, d[i].n, r.withTop (r.getY() + 222).withHeight (34), fBold (28, .02f), juce::Colours::white); text (g, d[i].s, r.withTop (r.getY() + 254).withHeight (16), fSemi (11, .1f), juce::Colours::white.withAlpha (.85f)); text (g, i < 3 ? "BEFORE THE AMP" : "AFTER THE CAB", r.withTop (r.getBottom() - 34).withHeight (14), fSemi (9, .1f), juce::Colours::white.withAlpha (.6f)); }
+            auto body = [&] (RectF r, Colour a, Colour b, int seed)
+            {
+                g.setColour (juce::Colours::black.withAlpha (.5f)); g.fillRoundedRectangle (r.translated (0, 5), 13); g.setGradientFill ({ a, r.getX(), r.getY(), b, r.getRight(), r.getBottom(), false }); g.fillRoundedRectangle (r, 11); juce::Random z (seed);
+                for (int k = 0; k < 700; ++k) { g.setColour (juce::Colours::white.withAlpha (z.nextFloat() * .08f)); g.fillRect (r.getX() + 5 + z.nextFloat() * (r.getWidth() - 10), r.getY() + 5 + z.nextFloat() * (r.getHeight() - 10), 1.2f, 1.2f); } g.setColour (juce::Colours::white.withAlpha (.3f)); g.drawRoundedRectangle (r.reduced (1.2f), 10, 1.1f);
+            };
+            const Colour nb[4][2] = { { Colour (0xff4b4d54), Colour (0xff1f2024) }, { Colour (0xff6b2a30), Colour (0xff2c0f14) }, { Colour (0xff235a5e), Colour (0xff0c2529) }, { Colour (0xff453a78), Colour (0xff1a1535) } };
+            for (int i = 0; i < 4; ++i) { const RectF r (29 + (float) i * 298, HEAD + 12, 288, 312); body (r, nb[i][0], nb[i][1], i + 80); g.setColour (juce::Colours::black.withAlpha (.3f)); g.fillRect (r.getX() + 12, r.getY() + 254, r.getWidth() - 24, 1.0f); }
+            for (int i = 0; i < 4; ++i) { const RectF r (29 + (float) i * 298, HEAD + 334, 288, 150); body (r, d[i].a, d[i].b, i + 60); text (g, d[i].n, { r.getX() + 16, r.getBottom() - 52, 180, 26 }, fBold (21, .02f), juce::Colours::white, juce::Justification::centredLeft); text (g, d[i].s, { r.getX() + 16, r.getBottom() - 28, 190, 14 }, fSemi (9.8f, .08f), juce::Colours::white.withAlpha (.8f), juce::Justification::centredLeft); }
         }
     }
     Processor& proc;
@@ -444,7 +451,76 @@ struct Backdrop : juce::Component
 struct Stomp : Button
 {
     Stomp (Processor& q, juce::String t, int p) : Button (q, std::move (t), tiny, p, col::red) {}
-    void paint (Graphics& g) override { const float cx = (float) getWidth() / 2; led (g, cx, 12, 6, col::red, state() ? 1.0f : 0.0f); const float y = 66, r = isMouseButtonDown() ? 25.0f : 27.0f; g.setColour (juce::Colours::black.withAlpha (.4f)); g.fillEllipse (cx - 31, y - 27, 62, 62); juce::Path n; n.addPolygon ({ cx, y }, 6, 33, .3f); g.setGradientFill ({ Colour (0xffe9e7e1), cx - 20, y - 30, Colour (0xff6c6a66), cx + 20, y + 30, false }); g.fillPath (n); g.setGradientFill ({ Colour (0xffffffff), cx - 12, y - 22, Colour (0xff8c8a85), cx + 16, y + 26, true }); g.fillEllipse (cx - r, y - r, 2 * r, 2 * r); g.setColour (juce::Colours::black.withAlpha (.3f)); g.drawEllipse (cx - r, y - r, 2 * r, 2 * r, 1); }
+    void paint (Graphics& g) override
+    {
+        const float k = (float) std::min (getWidth(), getHeight()) / 56, cx = (float) getWidth() / 2, y = (float) getHeight() / 2, r = (isMouseButtonDown() ? 18.0f : 19.5f) * k;
+        g.setColour (juce::Colours::black.withAlpha (.4f)); g.fillEllipse (cx - 23 * k, y - 20 * k, 46 * k, 46 * k); juce::Path n; n.addPolygon ({ cx, y }, 6, 24 * k, .3f); g.setGradientFill ({ Colour (0xffe9e7e1), cx - 14 * k, y - 22 * k, Colour (0xff6c6a66), cx + 14 * k, y + 22 * k, false }); g.fillPath (n);
+        g.setGradientFill ({ juce::Colours::white, cx - 8 * k, y - 16 * k, Colour (0xff8c8a85), cx + 12 * k, y + 19 * k, true }); g.fillEllipse (cx - r, y - r, 2 * r, 2 * r); g.setColour (juce::Colours::black.withAlpha (.3f)); g.drawEllipse (cx - r, y - r, 2 * r, 2 * r, 1); if (hasKeyboardFocus (false)) { g.setColour (col::amber); g.drawEllipse (cx - r - 3, y - r - 3, 2 * r + 6, 2 * r + 6, 1.4f); }
+    }
+};
+struct Lamp : Widget { Lamp (Processor& q, int i, Colour c) : Widget (q), id (i), colour (c) { setInterceptsMouseClicks (false, false); } void tick() override { const bool o = proc.params.on (id); if (o != on) { on = o; repaint(); } } void paint (Graphics& g) override { led (g, (float) getWidth() / 2, (float) getHeight() / 2, 5, colour, on ? 1.0f : 0.0f); } int id; Colour colour; bool on = false; };
+
+/** One NAM pedal: ten captures on a morph knob, dots for the slots, and the knobs a parametric capture brings with it. */
+struct PedalView : Widget, juce::FileDragAndDropTarget
+{
+    static Colour tint (int i) { static const Colour c[] = { Colour (0xffffa22e), Colour (0xffff6b57), Colour (0xff55d8b8), Colour (0xffb7a6ff) }; return c[i]; }
+    PedalView (Processor& p, int n) : Widget (p), ped (n), morph (p, pedParam (n, eMorph), "MORPH", Knob::rack, tint (n)), gain (p, pedParam (n, eGain), "INPUT", Knob::rack, tint (n)), tone (p, pedParam (n, eTone), "TONE", Knob::rack, tint (n)), level (p, pedParam (n, eLevel), "LEVEL", Knob::rack, tint (n)), mix (p, pedParam (n, eMix), "BLEND", Knob::rack, tint (n)), lamp (p, pedParam (n, eOn), col::red), stomp (p, "NAM Pedal " + juce::String (n + 1), pedParam (n, eOn)), load (p, "LOAD 10 NAMS", Button::plate), clear (p, "X", Button::plate)
+    {
+        for (auto* k : { &gain, &tone, &level }) k->bipolar = true; for (auto* w : std::initializer_list<Widget*> { &morph, &gain, &tone, &level, &mix, &lamp, &stomp, &load, &clear }) addAndMakeVisible (w);
+        load.onClick = [this] { browse (-1); }; clear.onClick = [this] { proc.clearPedal (ped); }; load.setTooltip ("Pick up to ten captures. They are measured and placed from lowest to highest gain, and replace this pedal's set."); clear.setTooltip ("Empty this pedal"); morph.setTooltip ("Sweeps through this pedal's captures, lowest gain to highest."); mix.setTooltip ("Blends in the untouched guitar.");
+        for (int i = 0; i < kMaxCtl; ++i) { auto* k = ctl.add (new Knob (p, pedParam (n, eCtl0 + i), "", Knob::rack, col::aqua)); addChildComponent (k); }
+        refresh();
+    }
+    NamPedal& d() const { return proc.peds[(size_t) ped]; }
+    void refresh()
+    {
+        const auto& c = d().controls; const int n = std::min (kMaxCtl, (int) c.size()); const float w = 270.0f / (float) std::max (1, n), kw = std::min (62.0f, w);
+        for (int i = 0; i < kMaxCtl; ++i)
+        {
+            auto* k = ctl[i]; k->setVisible (i < n); if (i >= n) continue; const auto q = c[(size_t) i]; const int st = q.choices.size(); k->label = q.name.toUpperCase(); k->defaultNorm = [q] { return q.defaultNorm(); };
+            k->snap = st > 1 ? std::function<float (float)> ([st] (float v) { return std::round (v * (float) (st - 1)) / (float) (st - 1); }) : nullptr; k->custom = [q, st] (float v) { return st > 0 ? q.choices[juce::jlimit (0, st - 1, juce::roundToInt (v * (float) (st - 1)))] : juce::String (q.min + v * (q.max - q.min), 2); };
+            k->setBounds ((int) (9 + 135 - w * (float) n / 2 + w * (float) i + (w - kw) / 2), 200, (int) kw, 54);
+        }
+        repaint();
+    }
+    void resized() override { lamp.setBounds (252, 6, 26, 24); morph.setBounds (12, 104, 112, 96); gain.setBounds (128, 98, 74, 52); tone.setBounds (204, 98, 74, 52); level.setBounds (128, 148, 74, 52); mix.setBounds (204, 148, 74, 52); stomp.setBounds (116, 256, 56, 50); load.setBounds (12, 272, 98, 22); clear.setBounds (246, 272, 30, 22); }
+    static RectF dot (int i) { return { 13.0f + 26.4f * (float) i, 78, 23, 17 }; }
+    void tick() override
+    {
+        for (auto* w : std::initializer_list<Widget*> { &morph, &gain, &tone, &level, &mix, &lamp }) w->tick(); for (auto* k : ctl) if (k->isVisible()) k->tick();
+        juce::uint32 k = (juce::uint32) (d().amp.batchTotal() * 31 + d().amp.batchDone()) * 7919u + (juce::Time::getMillisecondCounter() - d().noteAt < 5000 && d().note.isNotEmpty() ? 5u : 0u); for (int i = 0; i < kNumSlots; ++i) k = k * 131 + (juce::uint32) juce::roundToInt (d().amp.share (i) * 40) + (d().amp.isLoaded (i) ? 97u : 0u) + (d().amp.isLoading (i) ? 53u : 0u); if (k != key) { key = k; repaint(); }
+    }
+    void paint (Graphics& g) override
+    {
+        text (g, "NAM PEDAL " + juce::String (ped + 1), { 14, 6, 200, 24 }, fBold (17, .03f), col::pale, juce::Justification::centredLeft); const RectF sc (12, 32, 264, 42); screen (g, sc, 4); auto& a = d().amp; juce::String top, sub; juce::StringArray on; int n = 0; bool bad = false; juce::String err;
+        for (int i = 0; i < kNumSlots; ++i) { const auto f = a.info (i); if (a.isLoaded (i)) { ++n; if (a.share (i) > .02f) on.add (f.name); } else if (f.error.isNotEmpty()) { bad = true; err = f.name + ": " + f.error; } }
+        const bool note = d().note.isNotEmpty() && juce::Time::getMillisecondCounter() - d().noteAt < 5000;
+        if (a.batchTotal() > 0) { top = "Measuring " + juce::String (std::min (a.batchTotal(), a.batchDone() + 1)) + " of " + juce::String (a.batchTotal()); sub = "sorting by gain"; }
+        else if (n == 0) { top = bad ? err : note ? d().note : "Drop NAM captures here"; sub = "up to 10, sorted low to high gain"; }
+        else { top = on.isEmpty() ? juce::String (n) + (n == 1 ? " capture ready" : " captures ready") : on.joinIntoString ("  >  "); sub = note ? d().note : juce::String (n) + (n == 1 ? " capture" : " captures") + (d().controls.empty() ? "" : ", parametric"); }
+        g.setFont (fSemi (13)); g.setColour (bad && n == 0 ? col::red : n > 0 || a.batchTotal() > 0 ? tint (ped) : col::pale.withAlpha (.75f)); g.drawFittedText (top, juce::Rectangle<int> (18, 35, 252, 19), juce::Justification::centred, 1, .7f); text (g, sub, { 18, 54, 252, 15 }, fMed (10.5f), col::pale.withAlpha (.6f)); if (hot) { g.setColour (juce::Colours::white); g.drawRoundedRectangle (sc, 4, 1.6f); }
+        for (int i = 0; i < kNumSlots; ++i) { const auto q = dot (i); const float sh = a.isLoaded (i) ? std::min (1.0f, a.share (i)) : 0; g.setColour (col::char0.withAlpha (.8f)); g.fillRoundedRectangle (q, 3); if (a.isLoaded (i)) { g.setColour (tint (ped).withAlpha (.28f + .72f * sh)); g.fillRoundedRectangle (q.reduced (1), 2.5f); } g.setColour (i == over ? juce::Colours::white : juce::Colours::black); g.drawRoundedRectangle (q, 3, 1); text (g, juce::String (i + 1), q, fSemi (10.5f), a.isLoaded (i) ? (sh > .4f ? col::char0 : col::pale) : col::pale.withAlpha (.38f)); }
+        if (d().controls.empty()) { g.setFont (fMed (11)); g.setColour (col::pale.withAlpha (.5f)); g.drawFittedText ("A parametric capture's own knobs appear here", 14, 212, 260, 30, juce::Justification::centred, 1); }
+    }
+    int hit (juce::Point<float> p) const { for (int i = 0; i < kNumSlots; ++i) if (dot (i).expanded (1, 3).contains (p)) return i; return -1; }
+    void mouseMove (const juce::MouseEvent& e) override { const int o = hit (e.position); if (o != over) { over = o; setTooltip (o < 0 ? juce::String() : d().amp.info (o).path.isEmpty() ? "Slot " + juce::String (o + 1) + ": empty. Click to load one capture." : "Slot " + juce::String (o + 1) + ": " + d().amp.info (o).name + ". Click for options."); repaint(); } }
+    void mouseExit (const juce::MouseEvent&) override { over = -1; repaint(); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (RectF (12, 32, 264, 42).contains (e.position)) { browse (-1); return; } const int s = hit (e.position); if (s < 0) return; const auto f = d().amp.info (s); if (f.path.isEmpty()) { browse (s); return; }
+        juce::PopupMenu m; m.addSectionHeader (f.name); m.addItem (1, "Turn the knob to this capture"); m.addItem (2, "Load another capture here..."); m.addItem (3, "Remove"); m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [w = juce::Component::SafePointer<PedalView> (this), s] (int r) { if (! w) return; if (r == 1) w->morph.nudge ((float) s / 9); if (r == 2) w->browse (s); if (r == 3) w->proc.clearPedalSlot (w->ped, s); });
+    }
+    void browse (int slot)
+    {
+        if (d().amp.batchTotal() > 0) return; juce::File start; for (int i = 0; i < kNumSlots && start == juce::File(); ++i) if (const auto q = d().amp.info (i).path; q.isNotEmpty()) start = juce::File (q).getParentDirectory(); if (! start.isDirectory()) start = Processor::library ("Captures"); int fl = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles; if (slot < 0) fl |= juce::FileBrowserComponent::canSelectMultipleItems;
+       #if JUCE_MAC
+        if (slot < 0) fl |= juce::FileBrowserComponent::canSelectDirectories;
+       #endif
+        ch = std::make_unique<juce::FileChooser> (slot < 0 ? "Choose up to 10 pedal captures" : "Choose a pedal capture", start, "*.nam;*.pnam"); ch->launchAsync (fl, [w = juce::Component::SafePointer<PedalView> (this), slot] (const juce::FileChooser& c) { if (! w || c.getResults().isEmpty()) return; if (slot >= 0) { w->proc.loadPedalSlot (w->ped, slot, c.getResult()); return; } juce::StringArray l; for (auto& f : c.getResults()) l.add (f.getFullPathName()); w->proc.loadPedal (w->ped, l); });
+    }
+    bool isInterestedInFileDrag (const juce::StringArray& f) override { return LoadAll::wants (f); } void fileDragEnter (const juce::StringArray&, int, int) override { hot = true; repaint(); } void fileDragExit (const juce::StringArray&) override { hot = false; repaint(); }
+    void filesDropped (const juce::StringArray& f, int x, int y) override { hot = false; repaint(); const int s = hit ({ (float) x, (float) y }); if (s >= 0 && f.size() == 1 && isNam (f[0])) proc.loadPedalSlot (ped, s, juce::File (f[0])); else proc.loadPedal (ped, f); }
+    int ped, over = -1; juce::uint32 key = 0; bool hot = false; Knob morph, gain, tone, level, mix; Lamp lamp; Stomp stomp; Button load, clear; juce::OwnedArray<Knob> ctl; std::unique_ptr<juce::FileChooser> ch;
 };
 
 //==============================================================================
@@ -486,7 +562,7 @@ public:
         }
         auto* bl = knob (pBlend, "BLEND", Knob::silver, { 1026, 382, 64, 58 }); bl->onDark = true; bl->bipolar = true;
         // slots
-        btn ("SORT BY GAIN", Button::plate, { 790, 446, 98, 20 })->onClick = [this] { proc.sortByGain(); }; auto vb = [&] (const char* t, int v, int x) { auto* q = btn (t, Button::lamp, { x, 446, 78, 20 }, col::aqua); q->get = [this, v] { return proc.view == v; }; q->onClick = [this, v] { proc.view = proc.view == v ? 0 : v; ed.relayout (true); }; }; vb ("PEDALS", 2, 1052); vb ("RACK", 1, 1136);
+        { auto* mv = btn ("MATCH VOLUMES", Button::plate, { 674, 446, 112, 20 }); mv->onClick = [this] { proc.matchVolumes(); }; mv->setTooltip ("Measures every loaded capture through your current gain, tone and cab, then sets the LEVEL knobs so all of them are equally loud."); } btn ("SORT BY GAIN", Button::plate, { 790, 446, 98, 20 })->onClick = [this] { proc.sortByGain(); }; auto vb = [&] (const char* t, int v, int x) { auto* q = btn (t, Button::lamp, { x, 446, 78, 20 }, col::aqua); q->get = [this, v] { return proc.view == v; }; q->onClick = [this, v] { proc.view = proc.view == v ? 0 : v; ed.relayout (true); }; }; vb ("PEDALS", 2, 1052); vb ("RACK", 1, 1136);
         for (int s = 0; s < kNumSlots; ++s) { slots[s] = add (new SlotView (p, s), { 28 + s * 119, 470, 114, 152 }); slots[s]->onEdit = [this] (int q) { openSlot (q); }; }
         buildRack(); buildPedals();
         for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP, &wakeP }) addChildComponent (q);
@@ -509,9 +585,10 @@ public:
     }
     void buildPedals()
     {
-        dest = &ped; const int y = (int) HEAD + 34; auto k = [&] (int p, int i, int n, int id, const char* t) { const int w = 78, x0 = 76 + p * 280 + (248 - n * w) / 2; auto* q = knob (id, t, Knob::rack, { x0 + i * w, y + 40 + (n == 2 ? 14 : 0) + (i & 1) * 58, w, 92 }, col::pale); q->bipolar = false; };
+        dest = &ped; const int y = (int) HEAD + 334; auto k = [&] (int p, int i, int n, int id, const char* t) { const int w = 86, x0 = 29 + p * 298 + (288 - n * w) / 2; auto* q = knob (id, t, Knob::rack, { x0 + i * w, y + 8, w, 84 }, col::pale); q->bipolar = false; };
+        for (int i = 0; i < kPedals; ++i) pv[i] = add (new PedalView (proc, i), { 29 + i * 298, (int) HEAD + 12, 288, 312 });
         k (0, 0, 2, pTiFreq, "LOW CUT"); k (0, 1, 2, pTiBoost, "BOOST"); k (1, 0, 3, pOdDrive, "DRIVE"); k (1, 1, 3, pOdTone, "TONE"); k (1, 2, 3, pOdLevel, "LEVEL"); k (2, 0, 3, pPhRate, "RATE"); k (2, 1, 3, pPhDepth, "DEPTH"); k (2, 2, 3, pPhRes, "RESONANCE"); k (3, 0, 3, pChRate, "RATE"); k (3, 1, 3, pChDepth, "DEPTH"); k (3, 2, 3, pChMix, "MIX");
-        const int id[] = { pTiOn, pOdOn, pPhOn, pChOn }; const char* n[] = { "Tight", "Moss Drive", "Undertow", "Twin Veil" }; for (int i = 0; i < 4; ++i) add (new Stomp (proc, n[i], id[i]), { 76 + i * 280 + 74, y + 280, 100, 104 }); dest = nullptr;
+        const int id[] = { pTiOn, pOdOn, pPhOn, pChOn }; const char* n[] = { "Tight", "Moss Drive", "Undertow", "Twin Veil" }; for (int i = 0; i < 4; ++i) { add (new Stomp (proc, n[i], id[i]), { 29 + i * 298 + 226, y + 92, 52, 50 }); add (new Lamp (proc, id[i], col::red), { 29 + i * 298 + 200, y + 104, 26, 26 }); } dest = nullptr;
     }
     template <class T> T* add (T* w, juce::Rectangle<int> r) { all.add (w); if (dest) dest->push_back (w); addAndMakeVisible (w); w->setBounds (r); return w; }
     Knob* knob (int id, const char* n, Knob::Style s, juce::Rectangle<int> r, Colour c = col::amber) { return add (new Knob (proc, id, n, s, c), r); }
@@ -531,10 +608,10 @@ public:
     void changed()
     {
         if (! proc.batchFailed.isEmpty()) { const auto t = proc.batchFailed.joinIntoString ("\n"); proc.batchFailed.clear(); juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon).withTitle ("Some captures did not load").withMessage (t).withButton ("OK").withAssociatedComponent (this), nullptr); }
-         for (auto* s : slots) s->repaint(); for (auto* i : irs) i->repaint(); presetB->repaint(); if (slotP.isVisible()) slotP.refresh(); if (assignP.isVisible()) assignP.repaint(); big->repaint(); }
+         for (auto* v : pv) v->refresh(); for (auto* s : slots) s->repaint(); for (auto* i : irs) i->repaint(); presetB->repaint(); if (slotP.isVisible()) slotP.refresh(); if (assignP.isVisible()) assignP.repaint(); big->repaint(); }
     bool keyPressed (const juce::KeyPress&) override { return false; }
 
-    Processor& proc; Editor& ed; Backdrop back; juce::OwnedArray<Widget> all; std::vector<juce::Component*> rack, ped, *dest = nullptr; SlotView* slots[kNumSlots] {}; IrDrop* irs[2] {}; Knob *big = nullptr, *gwA = nullptr, *gwB = nullptr, *gwC = nullptr; Button* presetB = nullptr; LoadAll* loadB = nullptr; EqCurve* curve = nullptr; juce::Array<Fader*> faders[2]; juce::Point<int> btnLabel; int bands = -1, eng = -1; juce::uint32 shareSig = 0;
+    Processor& proc; Editor& ed; Backdrop back; juce::OwnedArray<Widget> all; std::vector<juce::Component*> rack, ped, *dest = nullptr; SlotView* slots[kNumSlots] {}; PedalView* pv[kPedals] {}; IrDrop* irs[2] {}; Knob *big = nullptr, *gwA = nullptr, *gwB = nullptr, *gwC = nullptr; Button* presetB = nullptr; LoadAll* loadB = nullptr; EqCurve* curve = nullptr; juce::Array<Fader*> faders[2]; juce::Point<int> btnLabel; int bands = -1, eng = -1; juce::uint32 shareSig = 0;
     SlotPanel slotP; AssignPanel assignP; PresetPanel presetP; SetupPanel setupP; WakePanel wakeP;
 };
 

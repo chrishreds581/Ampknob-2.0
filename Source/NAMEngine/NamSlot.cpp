@@ -75,7 +75,7 @@ static void mapMainKnobs (CaptureInfo& info)
 }
 
 /** Palm mutes, open strings and a power chord: 1.2 s, plus a gap so gated noise does not skew the reading. */
-static std::vector<float> guitarPhrase (double sr)
+std::vector<float> guitarPhrase (double sr)
 {
     const int N = (int) (1.2 * sr);
     std::vector<float> x ((size_t) N, 0.0f);
@@ -107,7 +107,7 @@ static double bandRms (const std::vector<float>& x, double sr, double lo, double
     return std::sqrt (s / (double) std::max<size_t> (1, x.size())) + 1e-9;
 }
 
-std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostRate, bool lite, CaptureInfo& info)
+std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostRate, bool lite, CaptureInfo& info, bool analyse)
 {
     info = {};
     info.path = file.getFullPathName();
@@ -168,6 +168,9 @@ std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostR
             e->impl->rs->Reset (hostRate, kMaxChunk);
         }
 
+        info.engineDelay = e->impl->delay;
+        if (! analyse) { info.ok = true; return e; }
+
         auto run = [&] (const std::vector<float>& in)
         {
             std::vector<float> out (in.size(), 0.0f);
@@ -219,8 +222,11 @@ std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostR
         juce::String arch (data.architecture == "SlimmableContainer" ? "A2" : info.architecture.toStdString());
         info.detail = arch + "  " + juce::String (mr / 1000.0, std::fmod (mr, 1000.0) > 1 ? 1 : 0) + "k";
         Biquad lo, hi; lo.highpass (hostRate, 90); hi.lowpass (hostRate, 2500);
-        info.response.resize (out.size());
-        for (size_t i = 0; i < out.size(); ++i) info.response[i] = hi (lo (out[i]));
+std::vector<float> wet (out.size()), dry (out.size());
+        for (size_t i = 0; i < out.size(); ++i) wet[i] = hi (lo (out[i]));
+        lo.reset(); hi.reset(); for (size_t i = 0; i < out.size(); ++i) dry[i] = hi (lo (phrase[i]));
+        info.phraseLevel = (float) bandRms (phrase, hostRate, 90, 5000);
+        info.response = std::make_shared<const std::vector<float>> (std::move (wet)); info.dry = std::make_shared<const std::vector<float>> (std::move (dry));
 
         std::vector<float> silence ((size_t) (hostRate * 0.3), 0.0f);
         run (silence);
@@ -286,14 +292,14 @@ private:
     MorphAmp& amp; juce::OwnedArray<W> threads; std::atomic<int> next { 0 }, left { 0 }, total { 0 }, inside { 0 };
 };
 
-MorphAmp::MorphAmp() { workers = std::make_unique<WorkerPool> (*this); for (auto& s : slots) s.align.prepare (1024); }
+MorphAmp::MorphAmp (bool asPedal) : pedal (asPedal) { workers = std::make_unique<WorkerPool> (*this); for (auto& s : slots) s.align.prepare (1024); }
 MorphAmp::~MorphAmp() { workers.reset(); pool.removeAllJobs (true, 20000); cancelPendingUpdate(); }
 
 void MorphAmp::prepare (double sr)
 {
     const bool changed = std::abs (sr - rate) > 0.5;
     rate = sr;
-    workers->start();
+    if (! pedal) workers->start();
     for (auto& s : slots) { s.align.clear(); s.gain = 0; s.warm = 0; s.runningNow = false; }
     if (changed)
         for (int i = 0; i < kNumSlots; ++i)
@@ -360,7 +366,7 @@ void MorphAmp::adopt (Done& d)
     const auto s = (size_t) d.slot;
     infos[s] = std::move (d.info);
     const bool ok = d.eng != nullptr;
-    slots[s].match = infos[s].matchGain;
+    slots[s].match = infos[s].matchGain * (pedal ? infos[s].phraseLevel / 0.125f : 1.0f);
     slots[s].inputDbu = infos[s].knowsInput ? infos[s].inputDbu : -1000.0f;
     install (d.slot, std::move (d.eng));
     loaded[s] = ok;
@@ -433,38 +439,35 @@ void MorphAmp::collectGarbage()
 void MorphAmp::realign()
 {
     int ref = -1;
-    for (int i = 0; i < kNumSlots && ref < 0; ++i) if (loaded[(size_t) i] && ! infos[(size_t) i].response.empty()) ref = i;
+    for (int i = 0; i < kNumSlots && ref < 0; ++i) if (loaded[(size_t) i] && infos[(size_t) i].response != nullptr) ref = i;
     if (ref < 0) { latency = 0; if (onLatency) onLatency(); return; }
 
-    const auto& R = infos[(size_t) ref].response;
+    // An amp lines its captures up with each other. A pedal lines them up with the dry guitar, so blending is safe too.
+    const auto& R = pedal ? *infos[(size_t) ref].dry : *infos[(size_t) ref].response;
     constexpr int L = 160;
     std::array<int, kNumSlots> lag {};
     std::array<float, kNumSlots> pol; pol.fill (1.0f);
-    int maxLag = 0;
+    int maxLag = 0, minLag = 0;
     for (int i = 0; i < kNumSlots; ++i)
     {
-        if (! loaded[(size_t) i] || i == ref) continue;
-        const auto& X = infos[(size_t) i].response;
-        const int N = (int) std::min (R.size(), X.size()) - L;
+        if (! loaded[(size_t) i] || (i == ref && ! pedal)) continue;
+        const auto& X = *infos[(size_t) i].response;
+        const int mid = pedal ? infos[(size_t) i].engineDelay : 0, N = (int) std::min (R.size(), X.size()) - L - mid;
         double best = 0;
-        for (int l = -L; l <= L; ++l)
+        for (int l = mid - L; l <= mid + L; ++l)
         {
             double c = 0;
             for (int k = L; k < N; k += 2) c += (double) R[(size_t) k] * X[(size_t) (k + l)];
-            const double pen = 1.0 - 0.0006 * std::abs (l);
+            const double pen = 1.0 - 0.0006 * std::abs (l - mid);
             if (std::abs (c) * pen > std::abs (best)) { best = c * pen; lag[(size_t) i] = l; pol[(size_t) i] = c < 0 ? -1.0f : 1.0f; }
         }
-        maxLag = std::max (maxLag, lag[(size_t) i]);
+        maxLag = std::max (maxLag, lag[(size_t) i]); minLag = std::min (minLag, lag[(size_t) i]);
     }
-    int lat = 0;
     for (int i = 0; i < kNumSlots; ++i)
     {
         if (! loaded[(size_t) i]) continue;
         slots[(size_t) i].alignDelay = maxLag - lag[(size_t) i];
         slots[(size_t) i].polarity = pol[(size_t) i];
-        const juce::SpinLock::ScopedLockType sl (slots[(size_t) i].lock);
-        auto* e = slots[(size_t) i].incoming ? slots[(size_t) i].incoming.get() : slots[(size_t) i].active.get();
-        if (i == ref && e != nullptr) lat = e->latency() + maxLag;
     }
     for (int i = 0; i < kNumSlots; ++i)
         for (int j = i + 1; j < kNumSlots; ++j)
@@ -472,9 +475,9 @@ void MorphAmp::realign()
             float r = 0;
             if (loaded[(size_t) i] && loaded[(size_t) j])
             {
-                const auto &A = infos[(size_t) i].response, &B = infos[(size_t) j].response;
+                const auto &A = *infos[(size_t) i].response, &B = *infos[(size_t) j].response;
                 double ab = 0, aa = 1e-12, bb = 1e-12;
-                for (int k = L; k < (int) std::min (A.size(), B.size()) - L; k += 2)
+                for (int k = -minLag; k < (int) std::min (A.size(), B.size()) - maxLag; k += 2)
                 {
                     const double a = A[(size_t) (k + lag[(size_t) i])], b = B[(size_t) (k + lag[(size_t) j])];
                     ab += a * b; aa += a * a; bb += b * b;
@@ -483,7 +486,7 @@ void MorphAmp::realign()
             }
             rho[(size_t) i][(size_t) j] = r;
         }
-    latency = lat;
+    latency = maxLag + (pedal ? 0 : infos[(size_t) ref].engineDelay);
     if (onLatency) onLatency();
 }
 
@@ -496,11 +499,8 @@ void MorphAmp::runSlot (int i)
     s.cpu = s.cpu.load() + 0.02f * ((float) used - s.cpu.load());
 }
 
-void MorphAmp::process (const float* in, float* cabBus, float* directBus, int n, const MorphSettings& m, const std::array<SlotSettings, kNumSlots>& set)
+void MorphAmp::takeSwaps()
 {
-    juce::FloatVectorOperations::clear (cabBus, n);
-    juce::FloatVectorOperations::clear (directBus, n);
-
     for (auto& s : slots)
     {
         const juce::SpinLock::ScopedTryLockType tl (s.lock);
@@ -512,6 +512,14 @@ void MorphAmp::process (const float* in, float* cabBus, float* directBus, int n,
             s.warm = 0; s.gain = 0; s.runningNow = false;
         }
     }
+}
+
+void MorphAmp::process (const float* in, float* cabBus, float* directBus, int n, const MorphSettings& m, const std::array<SlotSettings, kNumSlots>& set)
+{
+    juce::FloatVectorOperations::clear (cabBus, n);
+    juce::FloatVectorOperations::clear (directBus, n);
+
+    takeSwaps();
 
     bool anySolo = false, any = false;
     for (int i = 0; i < kNumSlots; ++i) { const auto k = (size_t) i; anySolo |= slots[k].active && set[k].on && set[k].solo; any |= slots[k].active != nullptr; }
