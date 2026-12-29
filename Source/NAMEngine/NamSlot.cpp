@@ -11,6 +11,11 @@ namespace iplug { constexpr double PI = 3.14159265358979323846; }
 constexpr int DEFAULT_BLOCK_SIZE = 256;
 #include <ResamplingContainer/ResamplingContainer.h>
 
+// Model types register themselves when their object file is linked in. Inside a plugin those files sit in a static
+// library, where an unreferenced file is silently left out, so each one is called by name here.
+namespace nk_link { int keepLinear(); int keepLSTM(); int keepConvNet(); int keepContainer(); int keepSequential(); int keepConcatLSTM(); int keepHyperWaveNet(); int keepWaveNet(); int keepConcatWaveNet(); }
+static int modelTypesLinked() { return nk_link::keepLinear() + nk_link::keepLSTM() + nk_link::keepConvNet() + nk_link::keepContainer() + nk_link::keepSequential() + nk_link::keepConcatLSTM() + nk_link::keepHyperWaveNet() + nk_link::keepWaveNet() + nk_link::keepConcatWaveNet(); }
+
 namespace nk
 {
 struct NamEngine::Impl
@@ -110,6 +115,7 @@ std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostR
     try
     {
         if (! file.existsAsFile()) throw std::runtime_error ("File not found");
+        if (modelTypesLinked() != 9) throw std::runtime_error ("Engine is incomplete");
         nam::dspData data;
         auto e = std::make_unique<NamEngine>();
         nam::DspLoadOptions opt; opt.prewarm = false;
@@ -206,7 +212,12 @@ std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostR
         info.ok = true;
         return e;
     }
-    catch (const std::exception& ex) { info.error = ex.what(); }
+    catch (const nlohmann::json::exception&) { info.error = "This file is damaged or is not a NAM capture"; }
+    catch (const std::exception& ex)
+    {
+        const juce::String w (ex.what());
+        info.error = w.contains ("No config parser registered") ? "Unsupported model type: " + w.fromLastOccurrenceOf (":", false, false).trim() : w;
+    }
     catch (...) { info.error = "Could not read this file"; }
     return nullptr;
 }

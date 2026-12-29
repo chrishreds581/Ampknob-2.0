@@ -606,3 +606,6 @@ static nam::ConfigParserHelper _register_FiLMA2("FiLMA2", create_film_a2_config)
 static nam::ParametricArchitectureHelper _register_parametric_FiLMA2("FiLMA2");
 #endif
 } // namespace
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepHyperWaveNet() { return 1; } }

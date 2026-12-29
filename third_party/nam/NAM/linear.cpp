@@ -649,3 +649,6 @@ namespace
 {
 static nam::ConfigParserHelper _register_Linear("Linear", nam::linear::create_config);
 }
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepLinear() { return 1; } }

@@ -268,3 +268,6 @@ static ConfigParserHelper _register_Sequential("Sequential", create_config);
 
 } // namespace sequential
 } // namespace nam
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepSequential() { return 1; } }

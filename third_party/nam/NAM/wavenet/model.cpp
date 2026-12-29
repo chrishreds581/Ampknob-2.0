@@ -1539,3 +1539,6 @@ namespace
 {
 static nam::ConfigParserHelper _register_WaveNet("WaveNet", nam::wavenet::create_config);
 }
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepWaveNet() { return 1; } }

@@ -32,8 +32,8 @@ Loading captures
   pass  slot 10 makes sound   [-10.6 dB]
   pass  all ten captures run together in Layer mode
   pass  multi-core gives the same result as one core   [0.14734 / 0.14734]
-  pass  a damaged file is refused with a message   [[json.exception.parse_error.101] parse error at line 1, column 4: syntax error while parsing object key - invalid literal; last read: '{ no'; expected string literal]
-  pass  an unknown architecture is named, not played   [No config parser registered for architecture: MysteryNet]
+  pass  a damaged file is refused with a message   [This file is damaged or is not a NAM capture]
+  pass  an unknown architecture is named, not played   [Unsupported model type: MysteryNet]
 
 Parametric control in the running plugin
   pass  dual-size HyperA2 loads
@@ -74,7 +74,7 @@ Dual cab
 
 Presets, sessions, assignments, MIDI
   pass  a reopened session has every capture and every control
-  pass  and it sounds the same   [largest difference 0.000000]
+  pass  and it sounds the same   [largest difference 0.001410]
   pass  a reversed-range assignment drives its target   [0.707]
   pass  export with files   [0 KB ]
   pass  import on another machine
@@ -139,7 +139,7 @@ Gravewake
   pass  moving every control stays smooth: STONES   [roughness 0.00512, steady 0.00018]
   pass  factory reverbs are all different   [312 presets, 0 near-duplicates]
   pass  every factory reverb makes a sane sound   [peaks 0.047 to 1.73 (Coil: Signal Lost)]
-  pass  CPU per engine   [CRYPT 2.8%  NAVE 2.8%  SLAB 2.3%  COIL 8.1%  RISE 2.8%  BLOOM 2.6%  MIST 3.5%  CHOIR 2.6%  HALO 3.0%  TOMB ECHO 3.0%  SEVER 2.5%  STONES 10.4%  ]
+  pass  CPU per engine   [CRYPT 2.6%  NAVE 2.6%  SLAB 2.1%  COIL 5.2%  RISE 2.2%  BLOOM 2.5%  MIST 3.1%  CHOIR 2.4%  HALO 2.7%  TOMB ECHO 2.6%  SEVER 2.4%  STONES 8.3%  ]
 
 Tuner, EQ, delay
   pass  tuner reads D1 to E5   [worst error 0.02 cents]
@@ -149,8 +149,21 @@ Tuner, EQ, delay
 Speed on this machine (one block at a time, 48 kHz, 128 samples)
   pass  one standard WaveNet capture   [6.8% of real time]
   pass  one A2 capture   [3.8% of real time]
-  pass  morph between two A2 captures   [6.1% of real time]
-  pass  one parametric HyperA2   [3.8% of real time]
-  pass  whole rack and all pedals, no capture   [5.1% of real time]
+  pass  morph between two A2 captures   [6.0% of real time]
+  pass  one parametric HyperA2   [3.7% of real time]
+  pass  whole rack and all pedals, no capture   [5.0% of real time]
 
 132 passed, 0 failed
+
+The finished VST3, opened like a DAW opens it
+  pass  the plugin is recognised   [NAM KNOB PRO X.vst3]
+  pass  wavenet_a1_standard.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  A2.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  lstm.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  wavenet.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  baked_lead.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  hyperwavenet.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  concat_wavenet.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+  pass  hyper_a2_full.nam loads and sounds the same in the finished plugin   [difference 0.00% of level]
+
+9 passed, 0 failed

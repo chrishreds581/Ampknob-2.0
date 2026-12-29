@@ -480,3 +480,6 @@ namespace
 {
 static nam::ConfigParserHelper _register_ConvNet("ConvNet", nam::convnet::create_config);
 }
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepConvNet() { return 1; } }

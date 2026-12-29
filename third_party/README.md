@@ -11,3 +11,5 @@
 Left out on purpose: `nam/NAM/tcn_kan.*` (an experimental architecture whose AVX code is not guarded for older CPUs). Files that use it are reported as unsupported.
 
 Local change: `ActivationTanh` in `nam/NAM/activations.h` uses Eigen's vectorised tanh instead of one `std::tanh` call per value. Largest difference 2.4e-7.
+
+Local change: every file that registers a model type also defines `nk_link::keep...()`, which the plugin calls so that linkers keep the registration.

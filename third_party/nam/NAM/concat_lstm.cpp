@@ -98,3 +98,6 @@ namespace
 static nam::ConfigParserHelper _register_ConcatLSTM("ConcatLSTM", nam::lstm::create_concat_lstm_config);
 static nam::ParametricArchitectureHelper _register_parametric_ConcatLSTM("ConcatLSTM");
 } // namespace
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepConcatLSTM() { return 1; } }

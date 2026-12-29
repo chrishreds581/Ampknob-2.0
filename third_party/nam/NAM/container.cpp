@@ -226,3 +226,6 @@ static ConfigParserHelper _register_SlimmableContainer("SlimmableContainer", cre
 
 } // namespace container
 } // namespace nam
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepContainer() { return 1; } }

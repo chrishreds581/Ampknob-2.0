@@ -64,3 +64,6 @@ namespace
 static nam::ConfigParserHelper _register_ConcatWaveNet("ConcatWaveNet", nam::wavenet::create_concat_wavenet_config);
 static nam::ParametricArchitectureHelper _register_parametric_ConcatWaveNet("ConcatWaveNet");
 } // namespace
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepConcatWaveNet() { return 1; } }

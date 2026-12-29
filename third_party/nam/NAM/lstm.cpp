@@ -202,3 +202,6 @@ namespace
 {
 static nam::ConfigParserHelper _register_LSTM("LSTM", nam::lstm::create_config);
 }
+
+// NAM KNOB PRO X: a reference to this keeps the linker from dropping the registration above.
+namespace nk_link { int keepLSTM() { return 1; } }

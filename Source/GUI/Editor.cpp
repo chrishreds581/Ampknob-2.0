@@ -76,9 +76,9 @@ struct Readout : Widget
     Readout (Processor& p) : Widget (p) {}
     void tick() override
     {
-        juce::String s; bool any = false; const bool layer = proc.params.on (pMode); juce::StringArray n;
-        for (int i = 0; i < kNumSlots; ++i) { any |= proc.amp.isLoaded (i) || proc.amp.isLoading (i); if (proc.amp.isLoaded (i) && proc.amp.share (i) > .02f) n.add (layer ? juce::String (i + 1) : juce::String (i + 1) + "  " + proc.amp.info (i).name); }
-        s = proc.amp.anyLoading() ? "Loading capture..." : ! any ? "Drop a .nam capture on any slot to begin" : n.isEmpty() ? "No active capture" : layer ? "Layering slots " + n.joinIntoString (" + ") : n.joinIntoString ("   >   "); if (s != t) { t = s; repaint(); }
+        juce::String s; bool any = false, bad = false; const bool layer = proc.params.on (pMode); juce::StringArray n;
+        for (int i = 0; i < kNumSlots; ++i) { any |= proc.amp.isLoaded (i) || proc.amp.isLoading (i); bad |= ! proc.amp.isLoaded (i) && proc.amp.info (i).error.isNotEmpty(); if (proc.amp.isLoaded (i) && proc.amp.share (i) > .02f) n.add (layer ? juce::String (i + 1) : juce::String (i + 1) + "  " + proc.amp.info (i).name); }
+        s = proc.amp.anyLoading() ? "Loading capture..." : ! any && bad ? "Those captures could not be loaded" : ! any ? "Drop a .nam capture on any slot to begin" : n.isEmpty() ? "No active capture" : layer ? "Layering slots " + n.joinIntoString (" + ") : n.joinIntoString ("   >   "); if (s != t) { t = s; repaint(); }
     }
     void paint (Graphics& g) override { auto b = getLocalBounds().toFloat().reduced (1); screen (g, b); g.setFont (fSemi (13)); g.setColour (col::amber); g.drawFittedText (t, b.reduced (8, 0).toNearestInt(), juce::Justification::centred, 1, .7f); }
     juce::String t;
@@ -125,7 +125,11 @@ struct SlotView : Widget, juce::FileDragAndDropTarget, juce::DragAndDropTarget
         g.setColour (Colour (0xff050506)); g.fillRoundedRectangle (6, 26, (float) getWidth() - 12, 43, 2);
         if (loading) text (g, "loading...", { 6, 32, (float) getWidth() - 12, 24 }, fSemi (12), col::amber);
         else if (i.path.isEmpty()) text (g, "empty", { 6, 34, (float) getWidth() - 12, 24 }, fSemi (12), col::pale.withAlpha (.45f));
-        else if (! i.ok) { g.setFont (fSemi (10)); g.setColour (col::red); g.drawFittedText (i.name + "\n" + i.error, juce::Rectangle<int> (9, 27, getWidth() - 18, 41), juce::Justification::centred, 3, .75f); }
+        else if (! i.ok)
+        {
+            juce::Graphics::ScopedSaveState clip (g); g.reduceClipRegion (6, 26, getWidth() - 12, 43); g.setFont (fSemi (11)); g.setColour (col::pale); g.drawText (i.name, 9, 27, getWidth() - 18, 14, juce::Justification::centred, true);
+            juce::AttributedString t; t.setJustification (juce::Justification::centred); t.append (i.error.length() > 60 ? juce::String ("Could not load. Press EDIT for details") : i.error, fMed (9.6f), col::red); t.draw (g, { 9, 41, (float) getWidth() - 18, 27 });
+        }
         else { g.setFont (fSemi (11.3f)); g.setColour (col::amber); g.drawFittedText (i.name, r.reduced (2, 0).toNearestInt(), juce::Justification::centred, 2, .75f); text (g, i.detail, { 6, 54, (float) getWidth() - 12, 13 }, fMed (9.6f), i.controls.empty() ? col::pale.withAlpha (.7f) : col::aqua); }
         if (cpu > 0) text (g, juce::String (cpu) + "%", { 5, 109, 28, 12 }, fMed (9), col::pale.withAlpha (.55f), juce::Justification::centredLeft);
     }

@@ -21,6 +21,8 @@ jobs:
           cmake --build build --config Release --target NkTests -- -quiet
           T=$(find build -name NkTests -type f -perm +111 | head -1); set -o pipefail; "$T" | tee test-results-mac.txt
       - run: cmake --build build --config Release --target NamKnobProX_All -- -quiet
+      - name: Play captures through the finished plugin
+        run: '"$(find build -name NkTests -type f -perm +111 | head -1)" --host "build/NamKnobProX_artefacts/Release/VST3/NAM KNOB PRO X.vst3"'
       - name: Check both processors are inside
         run: find build/NamKnobProX_artefacts/Release -path '*Contents/MacOS/*' -type f -exec lipo -info {} \; | tee archs.txt && ! grep -v "x86_64" archs.txt && ! grep -v "arm64" archs.txt
       - name: Import signing certificates
@@ -64,6 +66,10 @@ jobs:
           cmake --build build --config Release --target NkTests --parallel
           T=$(find build -name 'NkTests.exe' | head -1); set -o pipefail; "$T" | tee test-results-windows.txt
       - run: cmake --build build --config Release --target NamKnobProX_All --parallel
+      - name: Play captures through the finished plugin
+        shell: bash
+        run: |
+          "$(find build -name 'NkTests.exe' | head -1)" --host "build/NamKnobProX_artefacts/Release/VST3/NAM KNOB PRO X.vst3"
       - name: Validate plugin
         shell: bash
         run: |

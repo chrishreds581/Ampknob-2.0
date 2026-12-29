@@ -181,13 +181,33 @@ static void shots (const juce::File& dir)
     set (p, pMorph, 5.9f); for (int i : { (int) pGate, (int) pLvOn, (int) pEqOn, (int) pDlOn, (int) pGwOn, (int) pTiOn, (int) pOdOn }) set (p, i, 1); set (p, pEq10 + 1, 3); set (p, pEq10 + 3, -4); set (p, pEq10 + 7, 3.5f); set (p, pEq10 + 9, -3); set (p, pGwMix, .4f);
     auto x = sine (48000, 82.6, 1.2, .25f); render (p, x); int at = 0; const auto lng = sine (48000, 82.6, 12, .25f); std::unique_ptr<juce::AudioProcessorEditor> base (p.createEditor()); auto* e = dynamic_cast<Editor*> (base.get());
     auto snap = [&] (const juce::String& n, float sc) { for (int i = 0; i < 30; ++i) { render (p, std::vector<float> (lng.begin() + at, lng.begin() + at + 1600)); at += 1600; e->refreshNow(); } auto img = e->createComponentSnapshot (e->getLocalBounds(), true, sc); auto f = dir.getChildFile (n + ".png"); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (img, o); };
-    snap ("1-rack", 2); p.view = 2; e->relayout (true); snap ("2-pedals", 1.5f); p.view = 0; e->relayout (true); e->openPanel (0, 6); snap ("3-model-controls", 1.5f); p.setAssignment (0, { pMorph, slotParam (9, sLevel), .5f, .8f, 1 }); p.setAssignment (1, { pMorph, pGwMix, .1f, .45f, 2 }); p.setAssignment (2, { pPresence, pAHigh, .3f, 1, 1 }); e->openPanel (1); snap ("4-assign", 1.5f); e->openPanel (2); snap ("5-presets", 1.5f); e->openPanel (3); snap ("6-setup", 1.5f); p.view = 1; e->relayout (true); for (auto& f : wakeFactory()) if (f.name == "Halo: Glass Sky") p.applyWake (f.snap); e->openPanel (4); snap ("7-gravewake-presets", 1.5f);
+    snap ("1-rack", 2); p.view = 2; e->relayout (true); snap ("2-pedals", 1.5f); p.view = 0; e->relayout (true); e->openPanel (0, 6); snap ("3-model-controls", 1.5f); p.setAssignment (0, { pMorph, slotParam (9, sLevel), .5f, .8f, 1 }); p.setAssignment (1, { pMorph, pGwMix, .1f, .45f, 2 }); p.setAssignment (2, { pPresence, pAHigh, .3f, 1, 1 }); e->openPanel (1); snap ("4-assign", 1.5f); e->openPanel (2); snap ("5-presets", 1.5f); e->openPanel (3); snap ("6-setup", 1.5f); p.view = 1; e->relayout (true); for (auto& f : wakeFactory()) if (f.name == "Halo: Glass Sky") p.applyWake (f.snap); e->openPanel (4); { auto bad = tmp().getChildFile ("Example Unsupported Capture With Long Name.nam"); bad.replaceWithText ("{\"version\":\"0.5.4\",\"architecture\":\"MysteryNet\",\"config\":{},\"weights\":[],\"sample_rate\":48000}"); p.loadCapture (1, bad); p.loadCapture (4, tmp().getChildFile ("Example Missing.nam")); pump (p); } snap ("7-gravewake-presets", 1.5f);
+}
+
+/** Opens the finished VST3 the way a DAW does, restores a session into it and compares its sound with the engine in this program. */
+static void hosted (const juce::File& vst3)
+{
+    group ("The finished VST3, opened like a DAW opens it"); juce::VST3PluginFormat fmt; juce::OwnedArray<juce::PluginDescription> found; fmt.findAllTypesForFile (found, vst3.getFullPathName()); check (! found.isEmpty(), "the plugin is recognised", vst3.getFileName()); if (found.isEmpty()) return;
+    for (auto name : { "wavenet_a1_standard.nam", "A2.nam", "lstm.nam", "wavenet.nam", "baked_lead.nam", "hyperwavenet.nam", "concat_wavenet.nam", "hyper_a2_full.nam" })
+    {
+        Processor p; p.prepareToPlay (48000, 256); neutral (p); p.loadCapture (0, fx (name)); pump (p); juce::MemoryBlock raw, wrapped; p.getStateInformation (raw); juce::XmlElement x ("VST3PluginState"); x.createNewChildElement ("IComponent")->addTextElement (raw.toBase64Encoding()); juce::AudioProcessor::copyXmlToBinary (x, wrapped);
+        juce::String e; auto h = fmt.createInstanceFromDescription (*found[0], 48000, 256, e); if (h == nullptr) { check (false, name, e); continue; } h->enableAllBuses(); h->prepareToPlay (48000, 256); h->setStateInformation (wrapped.getData(), (int) wrapped.getSize());
+        const auto in = sine (48000, 220, .5); auto ref = render (p, in); ref = render (p, in); const float want = rms (ref, 0, 9600, 9600); const int ch = std::max (2, std::max (h->getTotalNumInputChannels(), h->getTotalNumOutputChannels())); float got = 0, diff = 9;
+        for (int tries = 0; tries < 60 && diff > .02f; ++tries)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100); Buf b (ch, 256); juce::MidiBuffer m; Buf o (1, (int) in.size()); o.clear();
+            for (int i = 0; i + 256 <= (int) in.size(); i += 256) { b.clear(); for (int c = 0; c < ch; ++c) b.copyFrom (c, 0, in.data() + i, 256); h->processBlock (b, m); o.copyFrom (0, i, b, 0, 0, 256); }
+            got = rms (o, 0, 9600, 9600); float d = 0; for (int i = 9600; i < 19200; ++i) d = std::max (d, std::abs (o.getSample (0, i) - ref.getSample (0, i))); diff = d / std::max (1e-6f, want);
+        }
+        check (diff <= .02f, juce::String (name) + " loads and sounds the same in the finished plugin", "difference " + juce::String (100 * diff, 2) + "% of level"); h->releaseResources();
+    }
 }
 
 int main (int c, char** v)
 {
     juce::ScopedJuceInitialiser_GUI gui; juce::ScopedNoDenormals nd;
     if (c > 2 && juce::String (v[1]) == "--shots") { shots (juce::File::getCurrentWorkingDirectory().getChildFile (v[2])); return 0; }
+    if (c > 2 && juce::String (v[1]) == "--host") { hosted (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (v[2]))); std::cout << "\n" << passes << " passed, " << fails << " failed" << std::endl; return fails ? 1 : 0; }
     reference(); loading(); parametric(); morphing(); rates(); cabs(); state(); safety(); effects(); speed();
     std::cout << "\n" << passes << " passed, " << fails << " failed" << std::endl; tmp().deleteRecursively(); return fails ? 1 : 0;
 }
