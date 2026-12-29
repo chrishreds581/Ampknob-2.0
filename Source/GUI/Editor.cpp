@@ -71,6 +71,38 @@ struct Meter : Widget
     bool input, clip = false; float la = 0, lb = 0;
 };
 
+/** Top-bar loader for a whole set of captures: click to choose, or drop files or a folder. */
+struct LoadAll : Widget, juce::FileDragAndDropTarget
+{
+    LoadAll (Processor& p) : Widget (p) { setTitle ("Load 10 NAMs"); setWantsKeyboardFocus (true); setMouseCursor (juce::MouseCursor::PointingHandCursor); setTooltip ("Choose up to ten captures, or drop them here. They replace the current set and are placed from lowest gain in slot 1 to highest in slot 10."); }
+    void tick() override { const int k = proc.amp.batchTotal() * 100 + proc.amp.batchDone(); if (k != key) { key = k; repaint(); } }
+    void paint (Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced (1.5f); const int n = proc.amp.batchTotal(), d = proc.amp.batchDone(); const bool over = isMouseOver() || hot;
+        g.setColour (juce::Colours::black.withAlpha (.35f)); g.fillRoundedRectangle (b.translated (0, 1.6f), 5); g.setGradientFill ({ col::amber.brighter (over ? .35f : .12f), 0, b.getY(), col::amber.darker (over ? .15f : .35f), 0, b.getBottom(), false }); g.fillRoundedRectangle (b, 5);
+        if (n > 0) { screen (g, b, 5); g.setColour (col::amber.withAlpha (.85f)); g.fillRoundedRectangle (b.reduced (6).removeFromBottom (5).withWidth ((b.getWidth() - 12) * std::max (.04f, (float) d / (float) n)), 2); text (g, "LOADING " + juce::String (std::min (n, d + 1)) + " OF " + juce::String (n), b.withTrimmedBottom (10), fBold (13, .03f), col::amber); return; }
+        g.setColour (juce::Colours::black.withAlpha (.7f)); g.drawRoundedRectangle (b, 5, 1.1f); g.setColour (juce::Colours::white.withAlpha (.4f)); g.drawLine (b.getX() + 4, b.getY() + 1.4f, b.getRight() - 4, b.getY() + 1.4f, 1); const Colour ink (0xff241503);
+        text (g, "LOAD 10 NAMS", b.withTrimmedBottom (b.getHeight() * .36f).translated (0, 2), fBold (15.5f, .02f), ink); text (g, hot ? "let go to load" : "sorts low to high gain", b.withTrimmedTop (b.getHeight() * .56f).translated (0, -2), fSemi (10.2f), ink.withAlpha (.85f)); if (hot || hasKeyboardFocus (false)) { g.setColour (juce::Colours::white); g.drawRoundedRectangle (b.reduced (1), 4, 1.6f); }
+    }
+    void mouseUp (const juce::MouseEvent& e) override { if (getLocalBounds().contains (e.getPosition())) browse(); }
+    bool keyPressed (const juce::KeyPress& k) override { if (k == juce::KeyPress::spaceKey || k == juce::KeyPress::returnKey) { browse(); return true; } return false; }
+    void browse()
+    {
+        if (proc.amp.batchTotal() > 0) return; juce::File start; for (int i = 0; i < kNumSlots && start == juce::File(); ++i) if (const auto q = proc.amp.info (i).path; q.isNotEmpty()) start = juce::File (q).getParentDirectory(); if (! start.isDirectory()) start = Processor::library ("Captures");
+        int fl = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems;
+       #if JUCE_MAC
+        fl |= juce::FileBrowserComponent::canSelectDirectories;
+       #endif
+        ch = std::make_unique<juce::FileChooser> ("Choose up to 10 NAM captures (hold Shift or Cmd/Ctrl to pick several)", start, "*.nam;*.pnam"); ch->launchAsync (fl, [w = juce::Component::SafePointer<LoadAll> (this)] (const juce::FileChooser& c) { if (! w || c.getResults().isEmpty()) return; juce::StringArray s; for (auto& f : c.getResults()) s.add (f.getFullPathName()); w->proc.loadAll (s); });
+    }
+    static bool wants (const juce::StringArray& f) { for (auto& s : f) if (isNam (s) || juce::File (s).isDirectory()) return true; return false; }
+    bool isInterestedInFileDrag (const juce::StringArray& f) override { return wants (f); }
+    void fileDragEnter (const juce::StringArray&, int, int) override { hot = true; repaint(); } void fileDragExit (const juce::StringArray&) override { hot = false; repaint(); }
+    void filesDropped (const juce::StringArray& f, int, int) override { hot = false; repaint(); proc.loadAll (f); }
+    std::unique_ptr<juce::FileChooser> ch; bool hot = false; int key = -1;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::button, juce::AccessibilityActions().addAction (juce::AccessibilityActionType::press, [this] { browse(); })); }
+};
+
 struct Readout : Widget
 {
     Readout (Processor& p) : Widget (p) {}
@@ -78,7 +110,8 @@ struct Readout : Widget
     {
         juce::String s; bool any = false, bad = false; const bool layer = proc.params.on (pMode); juce::StringArray n;
         for (int i = 0; i < kNumSlots; ++i) { any |= proc.amp.isLoaded (i) || proc.amp.isLoading (i); bad |= ! proc.amp.isLoaded (i) && proc.amp.info (i).error.isNotEmpty(); if (proc.amp.isLoaded (i) && proc.amp.share (i) > .02f) n.add (layer ? juce::String (i + 1) : juce::String (i + 1) + "  " + proc.amp.info (i).name); }
-        s = proc.amp.anyLoading() ? "Loading capture..." : ! any && bad ? "Those captures could not be loaded" : ! any ? "Drop a .nam capture on any slot to begin" : n.isEmpty() ? "No active capture" : layer ? "Layering slots " + n.joinIntoString (" + ") : n.joinIntoString ("   >   "); if (s != t) { t = s; repaint(); }
+        const bool note = proc.batchNote.isNotEmpty() && juce::Time::getMillisecondCounter() - proc.batchNoteAt < 7000;
+        s = proc.amp.batchTotal() > 0 ? "Measuring gain, capture " + juce::String (std::min (proc.amp.batchTotal(), proc.amp.batchDone() + 1)) + " of " + juce::String (proc.amp.batchTotal()) : note ? proc.batchNote : proc.amp.anyLoading() ? "Loading capture..." : ! any && bad ? "Those captures could not be loaded" : ! any ? "Drop a .nam capture on any slot to begin" : n.isEmpty() ? "No active capture" : layer ? "Layering slots " + n.joinIntoString (" + ") : n.joinIntoString ("   >   "); if (s != t) { t = s; repaint(); }
     }
     void paint (Graphics& g) override { auto b = getLocalBounds().toFloat().reduced (1); screen (g, b); g.setFont (fSemi (13)); g.setColour (col::amber); g.drawFittedText (t, b.reduced (8, 0).toNearestInt(), juce::Justification::centred, 1, .7f); }
     juce::String t;
@@ -415,14 +448,20 @@ struct Stomp : Button
 };
 
 //==============================================================================
-class Content : public juce::Component, public juce::DragAndDropContainer
+class Content : public juce::Component, public juce::DragAndDropContainer, public juce::FileDragAndDropTarget
 {
 public:
+    // Files dropped anywhere that is not a slot: a set goes through the loader, a single capture takes the first empty slot.
+    bool isInterestedInFileDrag (const juce::StringArray& f) override { return LoadAll::wants (f); }
+    void fileDragEnter (const juce::StringArray&, int, int) override { loadB->hot = true; loadB->repaint(); }
+    void fileDragExit (const juce::StringArray&) override { loadB->hot = false; loadB->repaint(); }
+    void filesDropped (const juce::StringArray& f, int, int) override { fileDragExit (f); if (f.size() > 1 || juce::File (f[0]).isDirectory()) { proc.loadAll (f); return; } for (int s = 0; s < kNumSlots; ++s) if (proc.amp.info (s).path.isEmpty()) { proc.loadCapture (s, juce::File (f[0])); return; } }
     Content (Processor& p, Editor& e) : proc (p), ed (e), back (p), slotP (p), assignP (p), presetP (p), setupP (p), wakeP (p)
     {
         addAndMakeVisible (back);
-        auto* tn = add (new TunerView (p), { 262, 22, 268, 48 }); juce::ignoreUnused (tn);
-        auto* pr = btn ("PRESETS", Button::plate, { 540, 28, 168, 32 }); pr->label = [this] { return proc.presetName; }; pr->arrow = true; pr->onClick = [this] { open (presetP); presetP.refresh(); }; presetB = pr;
+        auto* tn = add (new TunerView (p), { 260, 22, 186, 48 }); juce::ignoreUnused (tn);
+        loadB = add (new LoadAll (p), { 452, 22, 128, 48 });
+        auto* pr = btn ("PRESETS", Button::plate, { 584, 28, 124, 32 }); pr->label = [this] { return proc.presetName; }; pr->arrow = true; pr->onClick = [this] { open (presetP); presetP.refresh(); }; presetB = pr;
         btn ("SAVE", Button::plate, { 712, 28, 52, 32 })->onClick = [this] { if (proc.presetFile.existsAsFile()) { proc.savePreset (proc.presetFile); presetP.msg = "Saved"; } else { open (presetP); presetP.refresh(); presetP.saveAs(); } };
         btn ("RESET", Button::plate, { 768, 28, 56, 32 })->onClick = [this] { juce::PopupMenu m; m.addItem (1, "Reset every control (keeps captures and IRs)"); m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [w = juce::Component::SafePointer<Content> (this)] (int r) { if (w && r == 1) w->proc.resetControls(); }); };
         btn ("ASSIGN", Button::plate, { 828, 28, 62, 32 })->onClick = [this] { open (assignP); }; btn ("SETUP", Button::plate, { 894, 28, 58, 32 })->onClick = [this] { open (setupP); };
@@ -489,10 +528,13 @@ public:
         juce::uint32 sig = 0; for (int i = 0; i < kNumSlots; ++i) sig = sig * 131 + (juce::uint32) juce::roundToInt (proc.amp.share (i) * 60) + (proc.amp.isLoaded (i) ? 7u : 0u); if (sig != shareSig) { shareSig = sig; big->repaint(); }
         for (auto* w : all) if (w->isVisible()) w->tick(); for (auto* q : std::initializer_list<Panel*> { &slotP, &assignP, &presetP, &setupP, &wakeP }) if (q->isVisible()) q->tick();
     }
-    void changed() { for (auto* s : slots) s->repaint(); for (auto* i : irs) i->repaint(); presetB->repaint(); if (slotP.isVisible()) slotP.refresh(); if (assignP.isVisible()) assignP.repaint(); big->repaint(); }
+    void changed()
+    {
+        if (! proc.batchFailed.isEmpty()) { const auto t = proc.batchFailed.joinIntoString ("\n"); proc.batchFailed.clear(); juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon).withTitle ("Some captures did not load").withMessage (t).withButton ("OK").withAssociatedComponent (this), nullptr); }
+         for (auto* s : slots) s->repaint(); for (auto* i : irs) i->repaint(); presetB->repaint(); if (slotP.isVisible()) slotP.refresh(); if (assignP.isVisible()) assignP.repaint(); big->repaint(); }
     bool keyPressed (const juce::KeyPress&) override { return false; }
 
-    Processor& proc; Editor& ed; Backdrop back; juce::OwnedArray<Widget> all; std::vector<juce::Component*> rack, ped, *dest = nullptr; SlotView* slots[kNumSlots] {}; IrDrop* irs[2] {}; Knob *big = nullptr, *gwA = nullptr, *gwB = nullptr, *gwC = nullptr; Button* presetB = nullptr; EqCurve* curve = nullptr; juce::Array<Fader*> faders[2]; juce::Point<int> btnLabel; int bands = -1, eng = -1; juce::uint32 shareSig = 0;
+    Processor& proc; Editor& ed; Backdrop back; juce::OwnedArray<Widget> all; std::vector<juce::Component*> rack, ped, *dest = nullptr; SlotView* slots[kNumSlots] {}; IrDrop* irs[2] {}; Knob *big = nullptr, *gwA = nullptr, *gwB = nullptr, *gwC = nullptr; Button* presetB = nullptr; LoadAll* loadB = nullptr; EqCurve* curve = nullptr; juce::Array<Fader*> faders[2]; juce::Point<int> btnLabel; int bands = -1, eng = -1; juce::uint32 shareSig = 0;
     SlotPanel slotP; AssignPanel assignP; PresetPanel presetP; SetupPanel setupP; WakePanel wakeP;
 };
 

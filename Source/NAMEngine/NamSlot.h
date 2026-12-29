@@ -40,7 +40,8 @@ struct CaptureInfo
     std::array<int, kNumMain> mainMap { -1, -1, -1, -1, -1, -1 };   // which control each main knob would drive
     bool hasLite = false, knowsInput = false; float inputDbu = 0;
     float matchGain = 1.0f;    // brings the capture to a common loudness
-    float drive = 0.0f;        // 0 clean .. 1 fully saturated
+    float drive = 0.0f;        // 0 clean .. 1 fully saturated, for display
+    float gainDb = 0.0f;       // how much more it boosts a quiet note than a loud one: the measure used for sorting
     bool hasCab = false;       // a speaker is already baked in
     bool ok = false;
     std::vector<float> response;
@@ -78,6 +79,13 @@ public:
 
     // message thread
     void loadAsync (int slot, juce::File, bool userAction);
+    /** Loads up to ten captures, sorts them from lowest to highest gain and only then swaps them in, all at once. */
+    void loadBatch (const juce::Array<juce::File>&);
+    void cancelBatch() { ++batchTicket; batchSize = 0; }
+    int batchTotal() const { return batchSize.load(); }          // 0 when no batch is running
+    int batchDone() const { return batchCount.load(); }
+    std::function<void (const juce::StringArray& failed, int loadedCount)> onBatch;
+    static int batchSlot (int index, int count) { return count <= 1 ? 0 : juce::roundToInt ((float) index * (kNumSlots - 1) / (float) (count - 1)); }
     void clear (int slot);
     void setLite (bool);
     void collectGarbage();
@@ -110,6 +118,9 @@ private:
     };
     struct Done { int slot; int ticket; bool user; std::unique_ptr<NamEngine> eng; CaptureInfo info; };
 
+    struct Batch { int ticket = 0; double rate = 0; bool lite = false; std::vector<Done> items; };
+    void finishBatch (Batch&);
+    void adopt (Done&);
     void handleAsyncUpdate() override;
     void install (int slot, std::unique_ptr<NamEngine>);
     void realign();
@@ -130,6 +141,8 @@ private:
     std::atomic<int> running { 0 }, latency { 0 };
     juce::CriticalSection doneLock;
     std::vector<Done> done;
+    std::unique_ptr<Batch> batchReady;
+    std::atomic<int> batchSize { 0 }, batchCount { 0 }, batchTicket { 0 };
     juce::ThreadPool pool { 1 };
 };
 } // namespace nk

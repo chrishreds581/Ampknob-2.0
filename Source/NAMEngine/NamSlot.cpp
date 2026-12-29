@@ -177,14 +177,29 @@ std::unique_ptr<NamEngine> NamEngine::load (const juce::File& file, double hostR
         };
 
         auto phrase = guitarPhrase (hostRate);
-        auto quiet = phrase;
-        for (auto& v : quiet) v *= 0.1f;
-        auto out = run (phrase), outQ = run (quiet);
+        const auto hush = run (std::vector<float> ((size_t) (hostRate * 0.3), 0.0f));
+        const std::vector<float> rest (hush.begin() + (long) hush.size() / 2, hush.end());
+        double offset = 0; for (auto v : rest) offset += v; offset /= (double) std::max<size_t> (1, rest.size());
+        auto out = run (phrase);
         for (auto v : out) if (! std::isfinite (v)) throw std::runtime_error ("Model output is not valid");
 
-        const double loud = bandRms (out, hostRate, 90, 5000), loudQ = bandRms (outQ, hostRate, 90, 5000);
+        // Gain: a clean amp turns a softer note into an equally softer note; the more gain, the less it drops. The phrase is
+        // played 20, 40 and 60 dB down, so light crunch and total saturation both still show a difference. Any steady offset
+        // and hiss of the capture are taken out first, or they would pass for sustain.
+        auto level = [&] (std::vector<float> x) { for (auto& v : x) v -= (float) offset; return bandRms (x, hostRate, 90, 5000); };
+        const double loud = level (out), hiss = level (rest);
+        double kept = 0;
+        for (int k = 1; k <= 3; ++k)
+        {
+            std::vector<float> soft (phrase.begin(), phrase.begin() + (long) (phrase.size() * 3 / 4));
+            const float g = db (-20.0f * (float) k); for (auto& v : soft) v *= g;
+            const std::vector<float> ref (out.begin(), out.begin() + (long) soft.size());
+            const double q = level (run (soft)), clean = std::sqrt (std::max (q * q * 0.0025, q * q - hiss * hiss));
+            kept += 20.0 * k - 20 * std::log10 (level (ref) / clean);
+        }
+        info.gainDb = (float) (kept / 3);
+        info.drive = clamp01 (info.gainDb / 32.0f);
         info.matchGain = (float) juce::jlimit (0.03, 30.0, 0.125 / loud);
-        info.drive = clamp01 (1.0f - (float) (20 * std::log10 (loud / loudQ)) / 20.0f);
 
         // A guitar speaker falls off a cliff above 5-6 kHz. A DI does not.
         const double tilt = 20 * std::log10 (bandRms (out, hostRate, 7500, 14000) / bandRms (out, hostRate, 1200, 4000));
@@ -331,15 +346,69 @@ void MorphAmp::handleAsyncUpdate()
         const auto s = (size_t) d.slot;
         --loading[s];
         if (d.ticket != tickets[s]) continue;
-        infos[s] = std::move (d.info);
-        const bool ok = d.eng != nullptr;
-        slots[s].match = infos[s].matchGain;
-        slots[s].inputDbu = infos[s].knowsInput ? infos[s].inputDbu : -1000.0f;
-        install (d.slot, std::move (d.eng));
-        loaded[s] = ok;
+        adopt (d);
         realign();
         if (onLoaded) onLoaded (d.slot, d.user);
     }
+    std::unique_ptr<Batch> b;
+    { const juce::ScopedLock sl (doneLock); b = std::move (batchReady); }
+    if (b != nullptr && b->ticket == batchTicket.load()) finishBatch (*b);
+}
+
+void MorphAmp::adopt (Done& d)
+{
+    const auto s = (size_t) d.slot;
+    infos[s] = std::move (d.info);
+    const bool ok = d.eng != nullptr;
+    slots[s].match = infos[s].matchGain;
+    slots[s].inputDbu = infos[s].knowsInput ? infos[s].inputDbu : -1000.0f;
+    install (d.slot, std::move (d.eng));
+    loaded[s] = ok;
+}
+
+void MorphAmp::loadBatch (const juce::Array<juce::File>& files)
+{
+    const int n = std::min (kNumSlots, files.size());
+    if (n == 0) return;
+    const int ticket = ++batchTicket;
+    batchCount = 0; batchSize = n;
+    juce::Array<juce::File> list; for (int i = 0; i < n; ++i) list.add (files[i]);
+    pool.addJob ([this, list, ticket, sr = rate, lt = lite]
+    {
+        auto b = std::make_unique<Batch>(); b->ticket = ticket; b->rate = sr; b->lite = lt;
+        for (auto& f : list)
+        {
+            if (ticket != batchTicket.load()) return;            // a newer batch or a preset took over
+            Done d { 0, 0, true, nullptr, {} };
+            d.eng = NamEngine::load (f, sr, lt, d.info);
+            b->items.push_back (std::move (d));
+            ++batchCount;
+        }
+        { const juce::ScopedLock sl (doneLock); batchReady = std::move (b); }
+        triggerAsyncUpdate();
+    });
+}
+
+void MorphAmp::finishBatch (Batch& b)
+{
+    batchSize = 0;
+    juce::StringArray failed;
+    std::vector<Done*> good;
+    for (auto& d : b.items) if (d.eng != nullptr) good.push_back (&d); else failed.add (d.info.name + ": " + d.info.error);
+    if (! good.empty())
+    {
+        std::stable_sort (good.begin(), good.end(), [] (Done* x, Done* y) { return x->info.gainDb < y->info.gainDb; });
+        const int n = (int) good.size();
+        std::array<bool, kNumSlots> used {};
+        for (int i = 0; i < n; ++i) { good[(size_t) i]->slot = batchSlot (i, n); used[(size_t) good[(size_t) i]->slot] = true; }
+        for (size_t s = 0; s < kNumSlots; ++s) { ++tickets[s]; if (! used[s]) { infos[s] = {}; loaded[s] = false; install ((int) s, nullptr); } }
+        for (auto* d : good) adopt (*d);
+        realign();
+        for (auto* d : good) if (onLoaded) onLoaded (d->slot, true);
+        if (std::abs (b.rate - rate) > 0.5 || b.lite != lite)    // the host changed its rate while we were loading
+            for (auto* d : good) loadAsync (d->slot, juce::File (infos[(size_t) d->slot].path), false);
+    }
+    if (onBatch) onBatch (failed, (int) good.size());
 }
 
 void MorphAmp::setLite (bool l)

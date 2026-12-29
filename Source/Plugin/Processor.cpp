@@ -26,10 +26,29 @@ Processor::Processor()
         }
         if (onChange) onChange();
     };
+    amp.onBatch = [this] (const juce::StringArray& failed, int n)
+    {
+        batchFailed = failed;
+        batchNote = n == 0 ? juce::String ("None of those files could be loaded") : juce::String (n) + (n == 1 ? " capture" : " captures") + " loaded, lowest to highest gain" + (failed.isEmpty() ? "" : ". " + juce::String (failed.size()) + " failed");
+        if (skipped > 0) batchNote << ". Only the first 10 were used";
+        batchNoteAt = juce::Time::getMillisecondCounter();
+        if (n > 0)
+        {
+            refreshMaps();
+            for (size_t k = 0; k < kNumMain; ++k)    // a knob left at the old model's setting goes back to neutral
+            {
+                bool now = false; for (auto& m : mapped) now = now || m[k].load() >= 0;
+                if (ownedBefore[k] && ! now) setNorm (pGain + (int) k, params.par[(size_t) pGain + k]->getDefaultValue());
+            }
+            for (int s = 0; s < kNumSlots; ++s)      // a new set starts from neutral slot settings; IR and model controls were just set per capture
+                for (int k : { (int) sLevel, (int) sMute, (int) sSolo, (int) sOn, (int) sMix }) setNorm (slotParam (s, k), params.par[(size_t) slotParam (s, k)]->getDefaultValue());
+        }
+        if (onChange) onChange();
+    };
     startTimerHz (60);
 }
 
-Processor::~Processor() { stopTimer(); amp.onLoaded = nullptr; amp.onLatency = nullptr; }
+Processor::~Processor() { stopTimer(); amp.onLoaded = nullptr; amp.onLatency = nullptr; amp.onBatch = nullptr; }
 
 bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
 {
@@ -263,6 +282,24 @@ void Processor::loadCaptures (int first, const juce::Array<juce::File>& files)
     }
 }
 
+void Processor::loadAll (const juce::StringArray& paths)
+{
+    auto isNam = [] (const juce::File& f) { return f.hasFileExtension ("nam;pnam"); };
+    juce::Array<juce::File> files;
+    for (auto& p : paths)
+    {
+        const juce::File f (p);
+        if (f.isDirectory()) { auto in = f.findChildFiles (juce::File::findFiles, false, "*.nam;*.pnam"); if (in.isEmpty()) in = f.findChildFiles (juce::File::findFiles, true, "*.nam;*.pnam"); in.sort(); files.addArray (in); }
+        else if (isNam (f)) files.add (f);
+    }
+    for (int i = files.size(); --i >= 0;) if (files[i].getFileName().startsWith ("._")) files.remove (i);   // macOS side files on shared drives
+    for (size_t k = 0; k < kNumMain; ++k) { ownedBefore[k] = false; for (auto& m : mapped) ownedBefore[k] = ownedBefore[k] || m[k].load() >= 0; }
+    skipped = std::max (0, files.size() - kNumSlots);
+    if (files.isEmpty()) { batchNote = "No .nam files there"; batchNoteAt = juce::Time::getMillisecondCounter(); }
+    else amp.loadBatch (files);
+    if (onChange) onChange();
+}
+
 void Processor::clearSlot (int s) { amp.clear (s); refreshMaps(); if (onChange) onChange(); }
 
 void Processor::moveSlot (int a, int b)
@@ -285,7 +322,7 @@ void Processor::sortByGain()
     for (int s = 0; s < kNumSlots; ++s)
         if (amp.isLoaded (s))
         {
-            const auto i = amp.info (s); S e { i.path, i.drive, {} };
+            const auto i = amp.info (s); S e { i.path, i.gainDb, {} };
             for (int k = 0; k < kSlotParams; ++k) e.v[(size_t) k] = params.par[(size_t) slotParam (s, k)]->getValue();
             l.push_back (e);
         }
@@ -341,6 +378,7 @@ void Processor::applyState (const juce::ValueTree& in, const juce::File& dir)
         const auto hits = library (lib).findChildFiles (juce::File::findFiles, true, name);
         return hits.isEmpty() ? (juce::File::isAbsolutePath (p) ? juce::File (p) : library (lib).getChildFile (name)) : hits[0];
     };
+    amp.cancelBatch();
     for (int s = 0; s < kNumSlots; ++s)
     {
         const auto file = find (f["slot" + juce::String (s + 1)].toString(), "Captures");

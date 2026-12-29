@@ -4,6 +4,7 @@ A guitar amp built from up to ten NAM captures, with one big knob that morphs be
 
 ![NAM KNOB PRO X](Documentation/screenshot.png)
 
+- LOAD 10 NAMS: choose or drop a whole set and it is sorted from lowest to highest gain
 - Ten slots for standard and parametric captures, matched in level, time and polarity
 - Real parametric NAM: HyperWaveNet, ConcatWaveNet, ConcatLSTM, HyperA2, FiLM A2, ParametricNAM v1
 - Dual cab IR, gate, tuner, four pedals, opto leveler, 10/31-band EQ, multi-delay

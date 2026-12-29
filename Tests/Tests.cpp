@@ -18,7 +18,7 @@ static void check (bool ok, const juce::String& what, const juce::String& note =
 static void group (const char* s) { std::cout << "\n" << s << std::endl; }
 static juce::File fx (const juce::String& n) { return juce::File (NK_FIXTURES).getChildFile (n); }
 static juce::File tmp() { static auto d = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nktests"); d.createDirectory(); return d; }
-static void pump (Processor& p) { for (int i = 0; i < 1200; ++i) { juce::MessageManager::getInstance()->runDispatchLoopUntil (5); if (! p.amp.anyLoading() && i > 4) break; } }
+static void pump (Processor& p) { for (int i = 0; i < 6000; ++i) { juce::MessageManager::getInstance()->runDispatchLoopUntil (5); if (! p.amp.anyLoading() && p.amp.batchTotal() == 0 && i > 4) break; } }
 static void set (Processor& p, int i, float v) { p.params.par[(size_t) i]->setValueNotifyingHost (p.params.par[(size_t) i]->convertTo0to1 (v)); }
 using Buf = juce::AudioBuffer<float>;
 static Buf render (Processor& p, const std::vector<float>& in, int block = 256, std::function<void (int)> each = {})
@@ -77,6 +77,30 @@ static void loading()
     set (p, pMode, 1); set (p, pMulti, 0); render (p, x); auto a = render (p, x); check (p.amp.modelsRunning() == 10, "all ten captures run together in Layer mode"); set (p, pMulti, 1); auto b = render (p, x); check (std::abs (rms (a, 0, 20000, 8000) / rms (b, 0, 20000, 8000) - 1) < .02f, "multi-core gives the same result as one core", juce::String (rms (a, 0, 20000, 8000), 5) + " / " + juce::String (rms (b, 0, 20000, 8000), 5));
     auto bad = tmp().getChildFile ("bad.nam"); bad.replaceWithText ("{ not json"); p.loadCapture (0, bad); pump (p); check (! p.amp.isLoaded (0) && p.amp.info (0).error.isNotEmpty(), "a damaged file is refused with a message", p.amp.info (0).error);
     bad.replaceWithText ("{\"version\":\"0.5.4\",\"architecture\":\"MysteryNet\",\"config\":{},\"weights\":[],\"sample_rate\":48000}"); p.loadCapture (0, bad); pump (p); check (! p.amp.isLoaded (0) && p.amp.info (0).error.isNotEmpty(), "an unknown architecture is named, not played", p.amp.info (0).error);
+}
+
+/** The same amp with a known amount of gain in front and an unrelated output level behind it. */
+static juce::File boosted (const juce::File& dir, const juce::String& name, const char* base, float gainDb, float outDb)
+{
+    auto lin = [] (float g) { return nlohmann::json { { "version", "0.5.4" }, { "architecture", "Linear" }, { "metadata", nlohmann::json::object() }, { "config", { { "receptive_field", 1 }, { "bias", false } } }, { "weights", { g } }, { "sample_rate", 48000 } }; };
+    auto amp = nlohmann::json::parse (fx (base).loadFileAsString().toStdString()); nlohmann::json j { { "version", "0.7.0" }, { "architecture", "Sequential" }, { "metadata", nlohmann::json::object() }, { "config", { { "models", { lin (db (gainDb)), amp, lin (db (outDb)) } } } }, { "weights", nlohmann::json::array() }, { "sample_rate", 48000 } };
+    dir.createDirectory(); auto f = dir.getChildFile (name + ".nam"); f.replaceWithText (j.dump()); return f;
+}
+static void batch()
+{
+    group ("Load 10 NAMs, sorted by gain"); const int order[] = { 6, 2, 9, 0, 4, 7, 1, 8, 3, 5 }; const float trim[] = { 9, -12, 3, -6, 12, 0, -9, 6, -3, -15 };
+    for (auto base : { "wavenet_a1_standard.nam", "A2.nam", "baked_lead.nam" })
+    {
+        auto dir = tmp().getChildFile (juce::String ("set_") + base); juce::StringArray l; for (int k = 0; k < 10; ++k) l.add (boosted (dir, juce::String::charToString ((juce::juce_wchar) ('a' + k)) + " step " + juce::String (order[k]), base, (juce::String (base).startsWith ("wavenet_a1") ? -45.0f : -30.0f) + 5 * (float) order[k], trim[k])   // never hotter than a captured amp could have seen
+           .getFullPathName());
+        Processor p; p.prepareToPlay (48000, 256); p.loadAll (l); pump (p); juce::String got, db2; bool ok = true; for (int s = 0; s < 10; ++s) { const auto i = p.amp.info (s); ok &= p.amp.isLoaded (s) && i.name.endsWith ("step " + juce::String (s)); got << i.name.getLastCharacter() << " "; db2 << juce::String (i.gainDb, 1) << " "; } check (ok, juce::String ("ten shuffled captures land low to high: ") + base, "order " + got + "  gain dB " + db2);
+        if (juce::String (base) != "A2.nam") continue;
+        auto x = sine (48000, 110, .4); set (p, pLimit, 0); for (int s : { 0, 9 }) { set (p, pMorph, (float) s + 1); render (p, x); check (rms (render (p, x), 0, 9600, 9600) > 1e-3f, "slot " + juce::String (s + 1) + " plays after a batch load"); }
+        { p.loadCapture (4, fx ("hyper_a2_full.nam")); pump (p); const float was = p.params (pGain); p.loadAll (l); pump (p); check (was < 3 && std::abs (p.params (pGain) - 5) < .01f, "GAIN goes back to neutral when a parametric capture is replaced", juce::String (was, 1) + " to " + juce::String (p.params (pGain), 1)); }
+        set (p, slotParam (3, sMute), 1); juce::StringArray four; for (int k = 0; k < 4; ++k) four.add (l[k]); four.add (tmp().getChildFile ("missing one.nam").getFullPathName()); p.loadAll (four); check (p.amp.isLoaded (5), "the old set keeps playing while the new one is measured"); pump (p);
+        juce::String at; for (int s = 0; s < 10; ++s) if (p.amp.isLoaded (s)) at << (s + 1) << " "; check (at == "1 4 7 10 " && p.amp.info (0).name.endsWith ("0") && p.amp.info (9).name.endsWith ("9"), "four captures spread across the whole knob", "slots " + at); check (p.batchNote.contains ("1 failed"), "a bad file is reported, the rest still load", p.batchNote); check (! p.params.on (slotParam (3, sMute)), "slot settings from the old set are cleared");
+        p.loadAll ({ dir.getFullPathName() }); pump (p); check (p.amp.isLoaded (4) && p.amp.info (4).name.endsWith ("4"), "a dropped folder works"); juce::MemoryBlock st; p.getStateInformation (st); p.loadAll (four); p.setStateInformation (st.getData(), (int) st.getSize()); pump (p); juce::MessageManager::getInstance()->runDispatchLoopUntil (1500); check (p.amp.isLoaded (4) && p.amp.info (4).name.endsWith ("4"), "opening a session cancels a batch in progress");
+    }
 }
 
 static void parametric()
@@ -181,7 +205,7 @@ static void shots (const juce::File& dir)
     set (p, pMorph, 5.9f); for (int i : { (int) pGate, (int) pLvOn, (int) pEqOn, (int) pDlOn, (int) pGwOn, (int) pTiOn, (int) pOdOn }) set (p, i, 1); set (p, pEq10 + 1, 3); set (p, pEq10 + 3, -4); set (p, pEq10 + 7, 3.5f); set (p, pEq10 + 9, -3); set (p, pGwMix, .4f);
     auto x = sine (48000, 82.6, 1.2, .25f); render (p, x); int at = 0; const auto lng = sine (48000, 82.6, 12, .25f); std::unique_ptr<juce::AudioProcessorEditor> base (p.createEditor()); auto* e = dynamic_cast<Editor*> (base.get());
     auto snap = [&] (const juce::String& n, float sc) { for (int i = 0; i < 30; ++i) { render (p, std::vector<float> (lng.begin() + at, lng.begin() + at + 1600)); at += 1600; e->refreshNow(); } auto img = e->createComponentSnapshot (e->getLocalBounds(), true, sc); auto f = dir.getChildFile (n + ".png"); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (img, o); };
-    snap ("1-rack", 2); p.view = 2; e->relayout (true); snap ("2-pedals", 1.5f); p.view = 0; e->relayout (true); e->openPanel (0, 6); snap ("3-model-controls", 1.5f); p.setAssignment (0, { pMorph, slotParam (9, sLevel), .5f, .8f, 1 }); p.setAssignment (1, { pMorph, pGwMix, .1f, .45f, 2 }); p.setAssignment (2, { pPresence, pAHigh, .3f, 1, 1 }); e->openPanel (1); snap ("4-assign", 1.5f); e->openPanel (2); snap ("5-presets", 1.5f); e->openPanel (3); snap ("6-setup", 1.5f); p.view = 1; e->relayout (true); for (auto& f : wakeFactory()) if (f.name == "Halo: Glass Sky") p.applyWake (f.snap); e->openPanel (4); { auto bad = tmp().getChildFile ("Example Unsupported Capture With Long Name.nam"); bad.replaceWithText ("{\"version\":\"0.5.4\",\"architecture\":\"MysteryNet\",\"config\":{},\"weights\":[],\"sample_rate\":48000}"); p.loadCapture (1, bad); p.loadCapture (4, tmp().getChildFile ("Example Missing.nam")); pump (p); } snap ("7-gravewake-presets", 1.5f);
+    snap ("1-rack", 2); { juce::StringArray l; const char* nm[] = { "Clean DI", "Edge", "Breakup", "Crunch", "Crunch Hot", "Rhythm", "Rhythm Tight", "Lead", "Lead Hot", "Max Gain" }; for (int k = 0; k < 10; ++k) l.insert (k & 1 ? 0 : -1, boosted (tmp().getChildFile ("shot"), juce::String ("Example ") + nm[k], "A2.nam", -30.0f + 5 * (float) k, 0).getFullPathName()); p.loadAll (l); while (p.amp.batchDone() < 4) juce::MessageManager::getInstance()->runDispatchLoopUntil (3); snap ("8-loading", 1.5f); pump (p); snap ("9-loaded", 1.5f); } p.view = 2; e->relayout (true); snap ("2-pedals", 1.5f); p.view = 0; e->relayout (true); e->openPanel (0, 6); snap ("3-model-controls", 1.5f); p.setAssignment (0, { pMorph, slotParam (9, sLevel), .5f, .8f, 1 }); p.setAssignment (1, { pMorph, pGwMix, .1f, .45f, 2 }); p.setAssignment (2, { pPresence, pAHigh, .3f, 1, 1 }); e->openPanel (1); snap ("4-assign", 1.5f); e->openPanel (2); snap ("5-presets", 1.5f); e->openPanel (3); snap ("6-setup", 1.5f); p.view = 1; e->relayout (true); for (auto& f : wakeFactory()) if (f.name == "Halo: Glass Sky") p.applyWake (f.snap); e->openPanel (4); { auto bad = tmp().getChildFile ("Example Unsupported Capture With Long Name.nam"); bad.replaceWithText ("{\"version\":\"0.5.4\",\"architecture\":\"MysteryNet\",\"config\":{},\"weights\":[],\"sample_rate\":48000}"); p.loadCapture (1, bad); p.loadCapture (4, tmp().getChildFile ("Example Missing.nam")); pump (p); } snap ("7-gravewake-presets", 1.5f);
 }
 
 /** Opens the finished VST3 the way a DAW does, restores a session into it and compares its sound with the engine in this program. */
@@ -206,8 +230,9 @@ static void hosted (const juce::File& vst3)
 int main (int c, char** v)
 {
     juce::ScopedJuceInitialiser_GUI gui; juce::ScopedNoDenormals nd;
+    if (c > 1 && juce::String (v[1]) == "--batch") { batch(); return fails; }
     if (c > 2 && juce::String (v[1]) == "--shots") { shots (juce::File::getCurrentWorkingDirectory().getChildFile (v[2])); return 0; }
     if (c > 2 && juce::String (v[1]) == "--host") { hosted (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (v[2]))); std::cout << "\n" << passes << " passed, " << fails << " failed" << std::endl; return fails ? 1 : 0; }
-    reference(); loading(); parametric(); morphing(); rates(); cabs(); state(); safety(); effects(); speed();
+    reference(); loading(); batch(); parametric(); morphing(); rates(); cabs(); state(); safety(); effects(); speed();
     std::cout << "\n" << passes << " passed, " << fails << " failed" << std::endl; tmp().deleteRecursively(); return fails ? 1 : 0;
 }

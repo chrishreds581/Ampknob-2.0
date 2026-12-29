@@ -1,11 +1,11 @@
 # NAM KNOB PRO X: user manual
 
 ## Quick start
-1. Drop .nam captures on the slots, cleanest in slot 1, heaviest in slot 10. Drop several at once and they fill the next free slots.
+1. Click **LOAD 10 NAMS** at the top and choose up to ten captures, or drop them (or a folder) on it. Each one is measured, then they are placed from lowest gain in slot 1 to highest in slot 10. Fewer than ten are spread across the knob. This replaces the set you had. You can also drop single captures on a slot.
 2. Play, and turn the big knob. It blends between neighbouring loaded slots and skips empty ones.
 3. Drop a cab IR on IR A. Until you do, a built-in 4x12 is used so direct captures do not sound fizzy.
 
-SORT BY GAIN puts your captures in order from clean to heavy.
+SORT BY GAIN re-sorts captures you loaded one at a time. Gain is measured by playing the same phrase loud and 20, 40 and 60 dB softer: the less the capture drops, the more gain it has.
 
 ## What happens when you load a capture
 The plugin plays a short test phrase through the capture and uses the result to:

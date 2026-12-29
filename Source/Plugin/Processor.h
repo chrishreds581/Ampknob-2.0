@@ -38,6 +38,11 @@ public:
     // --- captures and IRs (message thread)
     void loadCapture (int slot, const juce::File&);
     void loadCaptures (int firstSlot, const juce::Array<juce::File>&);
+    /** The top-bar loader: takes files or folders, fills the slots from lowest to highest gain. */
+    void loadAll (const juce::StringArray& paths);
+    juce::String batchNote;                    // what the last batch did, for the display
+    juce::uint32 batchNoteAt = 0;
+    juce::StringArray batchFailed;
     void clearSlot (int slot);
     void moveSlot (int from, int to);          // swaps the two slots with all their settings
     void sortByGain();
@@ -107,6 +112,8 @@ private:
 
     double sr = 48000, bpm = 120;
     Gate gate; ToneStack toneCab, toneDirect; FrontPedals pedals; GraphicEq eq; StudioDelay delay; StereoChorus chorus;
+    int skipped = 0;
+    std::array<bool, kNumMain> ownedBefore {};   // main knobs that a parametric capture was driving when a batch began
     Smooth inG, gainG, masterG, outG, powerG, muteG;
     std::vector<float> monoIn; juce::AudioBuffer<float> dry;
     DelayLine dryLine[2];
